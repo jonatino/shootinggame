@@ -175,17 +175,23 @@ function updatePerformanceHud(frameMs,now){
 // misses the view. A shadow from behind the camera can still be visible.
 const renderFrustum=new THREE.Frustum(),viewProjection=new THREE.Matrix4();
 const sunlight=V(),hiddenForRender=[],casterSphere=new THREE.Sphere();
-function casterInView(center,radius,planes,direction,range){
-  let near=0,far=range;
-  for(const plane of planes){
-    const d=plane.distanceToPoint(center)+radius;
-    const slope=plane.normal.dot(direction);
+// All casters share the same light direction and camera planes. Test
+// the camera sphere and its padded shadow sweep in one pass.
+const lightSlopes=new Float64Array(6);
+const CASTER_HIDDEN=0,CASTER_SHADOW=1,CASTER_VISIBLE=2;
+function casterVisibility(center,radius,padding,range){
+  const planes=renderFrustum.planes;
+  let near=0,far=range,visibility=CASTER_VISIBLE;
+  for(let i=0;i<6;i++){
+    const distance=planes[i].distanceToPoint(center);
+    if(distance< -radius)visibility=CASTER_SHADOW;
+    const d=distance+(radius+padding),slope=lightSlopes[i];
     if(slope>0)near=Math.max(near,-d/slope);
     else if(slope<0)far=Math.min(far,-d/slope);
-    else if(d<0)return false;
-    if(near>far)return false;
+    else if(d<0)return CASTER_HIDDEN;
+    if(near>far)return CASTER_HIDDEN;
   }
-  return true;
+  return visibility;
 }
 // Three normally walks the entire graph before onBeforeRender. Prepare
 // visibility first, then update visible branches once, before either pass.
@@ -200,13 +206,14 @@ scene.autoUpdate=false;
 scene.onBeforeRender=(renderer,world,view)=>{
   renderFrustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(view.projectionMatrix,view.matrixWorldInverse));
   sunlight.subVectors(sun.target.position,sun.position).normalize();
+  for(let i=0;i<6;i++)lightSlopes[i]=renderFrustum.planes[i].normal.dot(sunlight);
   const range=renderer.shadowMap.enabled?sun.shadow.camera.far:0;
   const padding=2*(sun.shadow.camera.right-sun.shadow.camera.left)/sun.shadow.mapSize.x;
   for(const v of vehicles){
     // A full vehicle length from the centre encloses all moving parts
     // including rotors and the extended barrel. Pad for the PCF filter.
     const radius=v.spec.length+1;
-    if(!v.mesh.visible||casterInView(v.mesh.position,radius,renderFrustum.planes,sunlight,range))continue;
+    if(!v.mesh.visible||casterVisibility(v.mesh.position,radius,0,range))continue;
     hiddenForRender.push(v.mesh);
     v.mesh.visible=false;
   }
@@ -234,8 +241,9 @@ scene.onBeforeRender=(renderer,world,view)=>{
       if(!mesh.castShadow)continue;
       casterSphere.copy(mesh.geometry.boundingSphere).applyMatrix4(mesh.matrixWorld);
       // Include a two-texel PCF footprint on the directional shadow map.
-      if(casterInView(casterSphere.center,casterSphere.radius+padding,renderFrustum.planes,sunlight,range)){
-        if(voxelDraws)voxelDraws.consider(mesh,renderFrustum.intersectsSphere(casterSphere));
+      const visibility=casterVisibility(casterSphere.center,casterSphere.radius,padding,range);
+      if(visibility!==CASTER_HIDDEN){
+        if(voxelDraws)voxelDraws.consider(mesh,visibility===CASTER_VISIBLE);
         continue;
       }
       hiddenForRender.push(mesh);mesh.visible=false;
@@ -304,11 +312,48 @@ function tick(){
   if(started)gameFrameRequest=requestAnimationFrame(tick);
 }
 
-/* Render one prepared chase-camera frame behind the play gate, then leave the
-   GPU idle until resumeGameLoop is called by an explicit play action. */
+// Exercise the first bore, pressure wave and chip meshes during level
+// loading. Keep their effects, callbacks and random stream off the live map.
+function primeDestruction(){
+  let seed=4832;
+  const scratch=createVoxelDestructionEngine({THREE,scene:new THREE.Scene(),
+    random:()=>((seed=Math.imul(seed,1664525)+1013904223)>>>0)/4294967296});
+  const wall=scratch.registerBuilding({x:0,y:6,z:0,width:10,height:12,depth:8,voxelSize:0.25});
+  const p=V(0,1,4);
+  scratch.prepareDraws();
+  scratch.damageAt(wall,p,2,V(0,0,-1));
+  scratch.explode(p,{radius:2.6,power:1.1});
+  scratch.syncVisuals();
+  scratch.prepareDraws();
+}
+
+// The chase camera only submits part of the city. Upload the remaining
+// surfaces once behind the play gate, without replacing the visible frame.
+function primeCity(){
+  const view=new THREE.OrthographicCamera(-150,150,150,-150,0.1,500);
+  view.position.set(0,190,0);view.up.set(0,0,-1);view.lookAt(0,0,0);
+  const previous=renderer.getRenderTarget(),target=new THREE.WebGLRenderTarget(4,4);
+  try{
+    renderer.setRenderTarget(target);
+    renderer.render(scene,view);
+  }finally{
+    renderer.setRenderTarget(previous);
+    target.dispose();
+  }
+}
+
+// Initialize the spawn contacts and rig without stepping the game clock.
+if(renderer.setRenderTarget){
+  primeDestruction();
+  const {heading,jumpGrace}=player;
+  groundStep(0,V());
+  player.heading=heading;player.jumpGrace=jumpGrace;
+  updateVehicles(0);
+}
 updateCam(1/60);
 updateGuy(1/60);
 renderer.render(scene,camera);
+if(renderer.setRenderTarget)primeCity();
 
 setTimeout(()=>{
   try{
@@ -316,6 +361,7 @@ setTimeout(()=>{
     setTimeout(()=>{
       try{
         const stats=buildGraph();
+        updateHint(0);hintTimer=0;
         document.getElementById('loadmsg').textContent=
           stats.holds+' holds · '+stats.links+' links · '+voxelPhysics.stats().structures+' voxel buildings ready';
         setTimeout(()=>{

@@ -590,3 +590,101 @@ test('interpolated chip uploads merge adjacent additions until Three consumes th
   assert.deepEqual(result.both,[[48,32],[9,6]]);
   assert.deepEqual(result.stepped,[[0,80],[9,-1]]);
 });
+
+test('irregular fracture partitions keep ordered payloads and match a full surface rebuild',()=>{
+  const runtime=createVoxelRuntime({seed:8133});
+  const result=runtime.json(`(()=>{
+    const glass=subject.material('glass',0x99bbcc),brick=subject.material('brick',0xaa4422);
+    const grid=subject.registerBuilding({x:0,y:15,z:0,width:16,height:7,depth:5,
+      voxelSize:0.25,dynamic:true,simulateLoads:false,
+      materialAt:(lx,ly,lz,x,y,z)=>z===0&&y%6===2?glass:brick});
+    grid.tint=new Uint8Array(grid.count);
+    grid.dmg=new Uint8Array(grid.count);
+    for(let i=0;i<grid.count;i++){
+      grid.tint[i]=i%7;grid.dmg[i]=i%127;
+    }
+    const drain=()=>{
+      for(let i=0;i<20&&subject.chunks.some(b=>b.renderDirty.length);i++)subject.syncVisuals();
+      subject.prepareDraws();
+    };
+    subject.__probe.invalidateSurfaces(grid);drain();
+    const before=grid.vox.slice();
+    subject.fractureBody(grid,grid.pos.clone(),4e7);
+    drain();
+    let errors=0,large=0;
+    for(const b of subject.chunks){
+      if(b.activeN>=1024)large++;
+      if(b.indexCount!==b.activeN||b.renderDirty.length)errors++;
+      let last=-1;
+      for(let k=0;k<b.indexCount;k++){
+        const j=b.occupied[k],x=j%b.nx,y=Math.floor(j/b.layer),z=Math.floor(j/b.nx)%b.nz;
+        const i=((y+b.oy)*grid.nz+z+b.oz)*grid.nx+x+b.ox;
+        if(j<=last||!b.vox[j]||b.vox[j]!==before[i]||b.tint[j]!==i%7||b.dmg[j]!==i%127)errors++;
+        before[i]=0;last=j;
+      }
+    }
+    // Compare active attribute ranges, including the diagonal indices
+    // selected by ambient occlusion, ignoring spare buffer capacity.
+    const snapshot=()=>subject.chunks.map(b=>b.renderChunks.map(e=>
+      ['opaque','glass'].map(key=>{
+        if(!e||!e[key])return null;
+        const g=e[key].geometry,a=g.attributes;
+        return [a.position,a.normal,a.color,g.index].map(attr=>
+          attr.array.slice(0,attr.count*attr.itemSize));
+      })));
+    const partial=snapshot();
+    for(const b of subject.chunks)subject.__probe.invalidateSurfaces(b);
+    drain();
+    const full=snapshot();
+    for(let k=0;k<full.length;k++)for(let ci=0;ci<full[k].length;ci++)for(let t=0;t<2;t++){
+      const a=partial[k][ci][t],b=full[k][ci][t];
+      if(!a||!b){if(a!==b)errors++;continue;}
+      if(a.some((v,i)=>v.length!==b[i].length||v.some((n,j)=>n!==b[i][j])))errors++;
+    }
+    return {errors,large,missing:before.filter(Boolean).length,debris:subject.stats().debris};
+  })()`);
+  assert.ok(result.large>=2);
+  assert.equal(result.missing,result.debris);
+  assert.equal(result.errors,0);
+});
+
+test('a late solve can borrow one mesh pass without starving later edits',()=>{
+  const runtime=createVoxelRuntime({seed:8134});
+  const result=runtime.json(`(()=>{
+    const b=staticBlock(0,2,0,40,4,16);
+    const probe=subject.__probe,initial=subject.stats().remeshes;
+    probe.invalidateSurfaces(b);
+    const delayed=performance.now()-9;
+    subject.syncVisuals(delayed);
+    const first=subject.stats().remeshes-initial;
+    subject.syncVisuals(delayed);
+    const second=subject.stats().remeshes-initial;
+    subject.syncVisuals(performance.now());
+    const recovered=subject.stats().remeshes-initial;
+    probe.invalidateSurfaces(b);
+    subject.syncVisuals(performance.now());
+    return {first,second,recovered,total:b.renderChunks.length,
+      next:subject.stats().remeshes-initial-recovered};
+  })()`);
+  assert.equal(result.first,0);
+  assert.ok(result.second>0);
+  assert.ok(result.total>32);
+  assert.equal(result.recovered,result.total);
+  assert.equal(result.next,32);
+});
+
+test('point runs retain boundary contacts and source order through a partial final run',()=>{
+  const runtime=createVoxelRuntime({seed:8135});
+  const overlap=runtime.evaluate('subject.__probe.pointOverlap');
+  for(const n of [1,15,16,17,95,96,101,959,960]){
+    const points=new Float32Array(n*3);
+    const expected=[];
+    for(let i=0;i<n;i++){
+      const x=i===n-1?1:i<32?-4:i%5-2;
+      const y=i===n-1?-2:i%7-3,z=i===n-1?3:i%9-4;
+      points.set([x,y,z],i*3);
+      if(Math.abs(x)<=1&&Math.abs(y)<=2&&Math.abs(z)<=3)expected.push(i*3);
+    }
+    for(const runs of [false,true])assert.deepEqual(Array.from(overlap(points,runs)),expected);
+  }
+});

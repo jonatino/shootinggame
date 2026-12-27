@@ -25,6 +25,15 @@ function createVoxelRuntime({seed,allowSleep=true}={}){
         if(left<0)return null;
         return {left,cells:Array.from(b.occupied).filter(i=>b.vox[i]&&outsideMajority(b,i))};
       },
+      pointOverlap:(points,useRuns)=>{
+        const b={},count=points.length/3;
+        if(useRuns)pointRuns(b,points,count);
+        const hits=overlapPoints(points,count,b.pointRuns,-1,1,-2,2,-3,3);
+        return Array.from(pointOffsets.subarray(0,hits));
+      },
+      invalidateSurfaces:b=>{
+        for(let ci=0;ci<b.renderChunks.length;ci++)markRenderChunk(b,ci);
+      },
       stageContacts,contactsCurrent,
       contacts:()=>contacts.slice(0,contactCount).map(c=>({a:c.a.id,b:c.b?c.b.id:0,
         n:[c.nx,c.ny,c.nz],depth:c.depth,jn:c.jn})),

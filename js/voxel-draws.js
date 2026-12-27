@@ -168,7 +168,7 @@ mat4 matrixAt(int i){
     else mesh.geometry.setDrawRange(start,end-start);
   }
   function consider(mesh,inView){
-    if(!mesh.visible||!mesh.castShadow||mesh.material.transparent||mesh.geometry.index.count>6*1024)return;
+    if(!mesh.visible||!mesh.castShadow||mesh.material.transparent||mesh.geometry.index.count>6*2048)return;
     let p=records.get(mesh);
     const g=mesh.geometry;
     if(!p||g!==p.geometry||p.version!==g.index.version){

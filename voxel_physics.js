@@ -57,7 +57,7 @@ root.createVoxelDestructionEngine=function createVoxelDestructionEngine(options)
     h^=h>>>15;h=imul(h,2246822519)>>>0;h^=h>>>13;
     return (h>>>0)/4294967296;
   }
-  const rand=()=>Math.random();
+  const rand=options.random||(()=>Math.random());
   function clamp(v,a,b){return v<a?a:(v>b?b:v);}
 
   /* ---------------------------------------------------------------------
@@ -226,6 +226,7 @@ root.createVoxelDestructionEngine=function createVoxelDestructionEngine(options)
     const vox=b.vox;
     let indices=b.occupied,used=0;
     if(indices){
+      if(b.indexCount===b.activeN)return indices;
       for(let k=0;k<b.indexCount;k++){
         const i=indices[k];if(vox[i])indices[used++]=i;
       }
@@ -481,8 +482,11 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   // Keep the WebGL buffers and vertex bindings of repeatedly hit chunks.
   // First builds are exact. Grow only when a cut exposes more surface.
   function writeAttribute(attribute,source,count){
+    attribute.array.set(source.subarray(0,count*attribute.itemSize));
+    publishAttribute(attribute,count);
+  }
+  function publishAttribute(attribute,count){
     const size=count*attribute.itemSize;
-    attribute.array.set(source.subarray(0,size));
     attribute.count=count;
     attribute.updateRange.count=size;
     attribute.needsUpdate=true;
@@ -501,8 +505,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     sphere.center.set((x0+x1)/2,(y0+y1)/2,(z0+z1)/2);
     sphere.radius=Math.hypot(x1-x0,y1-y0,z1-z0)/2;
   }
-  function buildGeometry(glass,mesh){
-    const quads=glass?glassQuads:meshQuads;
+  function geometryForQuads(mesh,quads){
     if(!quads)return null;
     let geometry=mesh&&mesh.geometry;
     // An unpacked batch can have a tight vertex view even when the
@@ -517,6 +520,12 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       const Index=capacity*4<65536?Uint16Array:Uint32Array;
       geometry.setIndex(new THREE.BufferAttribute(new Index(capacity*6),1));
     }
+    return geometry;
+  }
+  function buildGeometry(glass,mesh){
+    const quads=glass?glassQuads:meshQuads;
+    const geometry=geometryForQuads(mesh,quads);
+    if(!geometry)return null;
     const {position,normal,color}=geometry.attributes;
     writeAttribute(position,glass?glassPos:meshPos,quads*4);
     writeAttribute(normal,glass?glassNorm:meshNorm,quads*4);
@@ -656,12 +665,19 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     }
     markRenderBox(b,x,y,z,x,y,z);
   }
-  function markRenderBox(b,lx,ly,lz,hx,hy,hz){
+  function markRenderBox(b,lx,ly,lz,hx,hy,hz,cut=null){
     const x0=max(0,((lx+b.rx-1)/RENDER_CHUNK)|0),x1=min(b.rcx-1,((hx+b.rx+1)/RENDER_CHUNK)|0);
     const y0=max(0,((ly+b.ry-1)/RENDER_CHUNK)|0),y1=min(b.rcy-1,((hy+b.ry+1)/RENDER_CHUNK)|0);
     const z0=max(0,((lz+b.rz-1)/RENDER_CHUNK)|0),z1=min(b.rcz-1,((hz+b.rz+1)/RENDER_CHUNK)|0);
-    for(let cy=y0;cy<=y1;cy++)for(let cz=z0;cz<=z1;cz++)for(let cx=x0;cx<=x1;cx++)
-      markRenderChunk(b,(cy*b.rcz+cz)*b.rcx+cx);
+    for(let cy=y0;cy<=y1;cy++)for(let cz=z0;cz<=z1;cz++)for(let cx=x0;cx<=x1;cx++){
+      const ci=(cy*b.rcz+cz)*b.rcx+cx;
+      if(b.renderDirtyFlags[ci])continue;
+      // Irregular cuts can span the entire parent. Test the removed
+      // cells in child coordinates, including the exact face/AO halo.
+      if(cut&&!chunkOccupied(cut,cx*RENDER_CHUNK-b.rx-lx,cy*RENDER_CHUNK-b.ry-ly,
+        cz*RENDER_CHUNK-b.rz-lz,1))continue;
+      markRenderChunk(b,ci);
+    }
   }
   const renderQueue=new Set();
   // A falling section with a stable surface can use the same spatial
@@ -705,7 +721,8 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       let offset=0,base=0;
       for(const e of parts){
         const src=e.opaque.geometry,ii=src.index.array;
-        for(let i=0;i<src.index.count;i++)index[offset++]=base+ii[i];
+        appendIndices(index,offset,ii,src.index.count,base);
+        offset+=src.index.count;
         base+=src.attributes.position.count;
       }
       g.setIndex(new THREE.BufferAttribute(index,1));boundQuads(g);
@@ -749,6 +766,9 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   // Keep the exact triangle order, including both sides of overlapping
   // panes, but submit the grid once. Each falling grid sorts independently.
   const windowEdits=new Set(),panes=[];
+  function appendIndices(out,offset,src,count,base){
+    for(let i=0;i<count;i++)out[offset+i]=base+src[i];
+  }
   function prepareDraws(){
     renderFrame++;
     for(const b of packQueue){
@@ -767,20 +787,26 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
         continue;
       }
       panes.sort((a,c)=>a.id-c.id);
-      glassQuads=0;
+      // Write directly to the draw buffers. A tower's panes can be far
+      // larger than the single-chunk scratch arrays used by the mesher.
+      let quads=0;
+      for(const pane of panes)quads+=pane.geometry.index.count/6;
+      const geometry=geometryForQuads(b.windows,quads);
+      const {position,normal,color}=geometry.attributes,index=geometry.index;
+      let base=0,offset=0;
       for(const pane of panes){
-        const g=pane.geometry,attrs=g.attributes,base=glassQuads*4;
-        while((base+attrs.position.count)*3>glassPos.length)growMeshBuffers(true);
-        const n=attrs.position.count*3;
-        glassPos.set(attrs.position.array.subarray(0,n),base*3);
-        glassNorm.set(attrs.normal.array.subarray(0,n),base*3);
-        glassCol.set(attrs.color.array.subarray(0,n),base*3);
-        const index=g.index.array,offset=glassQuads*6;
-        for(let i=0;i<g.index.count;i++)glassIdx[offset+i]=base+index[i];
-        glassQuads+=g.index.count/6;
+        const g=pane.geometry,attrs=g.attributes,n=attrs.position.count*3;
+        position.array.set(attrs.position.array.subarray(0,n),base*3);
+        normal.array.set(attrs.normal.array.subarray(0,n),base*3);
+        color.array.set(attrs.color.array.subarray(0,n),base*3);
+        appendIndices(index.array,offset,g.index.array,g.index.count,base);
+        offset+=g.index.count;
+        base+=attrs.position.count;
         pane.visible=false;
       }
-      const geometry=buildGeometry(true,b.windows);
+      publishAttribute(position,base);publishAttribute(normal,base);
+      publishAttribute(color,base);publishAttribute(index,offset);
+      boundQuads(geometry);
       if(b.windows)b.windows.geometry=geometry;
       else{
         const m=b.windows=new THREE.Mesh(geometry,glassMaterial);
@@ -1574,14 +1600,20 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       }
       bits[r]&=~mask;
       const x=r%nx;
-      for(let j=0;j<4;j++){
-        if((j===0&&!x)||(j===1&&x+1===nx))continue;
-        const q=j===0?r-1:j===1?r+1:j===2?r-nx:r+nx;
-        if(q<0||q>=rows)continue;
-        const neighbours=bits[q]&mask;
-        if(!neighbours)continue;
-        bits[q]^=neighbours;
-        splitStack[tail]=q;componentCells[tail++]=neighbours;
+      // Most neighbouring rows have already been visited. Test their
+      // remaining bits directly before adding anything to the frontier.
+      let next;
+      if(x&&(next=bits[r-1]&mask)){
+        bits[r-1]^=next;splitStack[tail]=r-1;componentCells[tail++]=next;
+      }
+      if(x+1<nx&&(next=bits[r+1]&mask)){
+        bits[r+1]^=next;splitStack[tail]=r+1;componentCells[tail++]=next;
+      }
+      if(r>=nx&&(next=bits[r-nx]&mask)){
+        bits[r-nx]^=next;splitStack[tail]=r-nx;componentCells[tail++]=next;
+      }
+      if(r+nx<rows&&(next=bits[r+nx]&mask)){
+        bits[r+nx]^=next;splitStack[tail]=r+nx;componentCells[tail++]=next;
       }
     }
     let left=0;
@@ -1595,17 +1627,16 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   /* Dynamic bodies split into their connected components; the largest keeps
      the body identity, the rest become new bodies with the same motion. */
   function splitDynamicBody(b,removed,context){
-    ensureMark(b);
-    const vox=b.vox,nx=b.nx,ny=b.ny,nz=b.nz,layer=b.layer,mark=b.mark;
+    const {vox,nx,ny,nz,layer}=b;
     reserveFlood(b.activeN);
-    if(b.activeN>=1024&&removed.length<=96&&b.connectedCells===b.activeN+removed.length&&
-       cutStillConnected(b,removed)){
-      b.connectedCells=b.activeN;
-      return;
+    if(b.activeN>=1024&&removed.length<=96&&b.connectedCells===b.activeN+removed.length){
+      ensureMark(b);
+      if(cutStillConnected(b,removed)){b.connectedCells=b.activeN;return;}
     }
     const left=b.connectedCells===b.activeN+removed.length?findMajority(b):-1;
     if(left===0){b.connectedCells=b.activeN;return;}
-    const components=[];
+    ensureMark(b);
+    const mark=b.mark,components=[];
     const base=nextMarkEpoch();
     let used=0;
     const flood=seed=>{
@@ -1680,7 +1711,13 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     for(let ci=0;ci<b.renderChunks.length;ci++){
       const x=dx+ci%b.rcx,y=dy+((ci/(b.rcx*b.rcz))|0),z=dz+(((ci/b.rcx)|0)%b.rcz);
       const si=(y*src.rcz+z)*src.rcx+x;
-      if(src.activeN&&hasVoxelsAroundChunk(src,x,y,z))continue;
+      const x0=x*size-src.rx,y0=y*size-src.ry,z0=z*size-src.rz;
+      if(src.activeN&&chunkOccupied(src,x0,y0,z0,1)){
+        // No inherited geometry here. Empty child chunks need no mesh.
+        if(!chunkOccupied(b,x0+src.ox-b.ox,y0+src.oy-b.oy,z0+src.oz-b.oz,0))
+          b.renderDirtyFlags[ci]=0;
+        continue;
+      }
       const entry=src.renderChunks[si];
       // Carry the previous frame's geometry across a pending edit as
       // well. Only the moving copy will need to rebuild that chunk.
@@ -1706,10 +1743,10 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       }
     }
   }
-  function hasVoxelsAroundChunk(b,cx,cy,cz){
-    const s=RENDER_CHUNK,x0=max(0,cx*s-b.rx-1),x1=min(b.nx,(cx+1)*s-b.rx+1);
-    const y0=max(0,cy*s-b.ry-1),y1=min(b.ny,(cy+1)*s-b.ry+1);
-    const z0=max(0,cz*s-b.rz-1),z1=min(b.nz,(cz+1)*s-b.rz+1);
+  function chunkOccupied(b,xStart,yStart,zStart,halo){
+    const s=RENDER_CHUNK,x0=max(0,xStart-halo),x1=min(b.nx,xStart+s+halo);
+    const y0=max(0,yStart-halo),y1=min(b.ny,yStart+s+halo);
+    const z0=max(0,zStart-halo),z1=min(b.nz,zStart+s+halo);
     if(y0*b.layer>=b.occupiedEnd)return false;
     for(let y=y0;y<y1;y++)for(let z=z0;z<z1;z++){
       let i=(y*b.nz+z)*b.nx+x0;
@@ -1822,8 +1859,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
         if(hasDmg)b.dmg[j]=src.dmg[i];
       }
     }else{
-      // A fracture group is already in lattice order. Translate a
-      // whole run with one offset. Floods can also revisit earlier rows.
+      // Translate a run with one offset. Floods can revisit earlier rows.
       let row=-nx,offset=0;
       for(let k=0;k<cells.length;k++){
         const i=cells[k];
@@ -1839,9 +1875,26 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       }
     }
   }
+  // Fracture partitions are sorted. Transfer the payload and record the
+  // translated indices in one pass. Both grids use the same X/Z/Y order.
+  function movePartition(cells,nx,nz,src,tint,dmg,out,dest,destTint,destDmg,bx,bz,minX,minY,minZ){
+    let row=-nx,offset=0;
+    for(let k=0;k<cells.length;k++){
+      const i=cells[k];
+      if(i>=row+nx){
+        const line=(i/nx)|0,y=(line/nz)|0;
+        row=line*nx;
+        offset=((y-minY)*bz+line-y*nz-minZ)*bx-minX-row;
+      }
+      const j=out[k]=i+offset;
+      dest[j]=src[i];src[i]=0;
+      if(tint){destTint[j]=tint[i];tint[i]=0;}
+      if(dmg){destDmg[j]=dmg[i];dmg[i]=0;}
+    }
+  }
   /* Copy an island of voxels out of a body into a new dynamic body. Every
      voxel keeps its world pose; velocity is the parent's rigid motion. */
-  function releaseIsland(src,cells,context,connected=false,tag=0){
+  function releaseIsland(src,cells,context,connected=false,tag=0,ordered=false){
     const count=cells.length;
     if(!count)return null;
     const {nx,nz,layer}=src;
@@ -1875,7 +1928,13 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     if(hasDmg)b.dmg=new Uint8Array(b.count);
     const large=src.isStatic&&count>=1024&&count>src.activeN*0.6;
     const slab=(large||whole)&&nx===bx&&nz===bz?slabStart(src,minY*layer,src.activeN-count,tag):-1;
-    copyIsland(src,b,cells,minX,minY,minZ,slab,tag);
+    // A stable fracture partition is already in lattice order. Translation
+    // preserves it, so mass integration can use the copy's indices directly.
+    const moved=ordered&&!src.isStatic&&count>=1024;
+    if(moved){
+      b.occupied=new Int32Array(count);b.indexCount=count;
+      movePartition(cells,nx,nz,src.vox,src.tint,src.dmg,b.occupied,b.vox,b.tint,b.dmg,bx,bz,minX,minY,minZ);
+    }else copyIsland(src,b,cells,minX,minY,minZ,slab,tag);
     b.activeN=count;
     if(connected)b.connectedCells=count;
     // Burning timber keeps its burn age and spread timers as it falls.
@@ -1909,13 +1968,13 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       // A large moving section has no static collision or integrity grid.
       // Invalidate its render neighbourhood once for the entire cut.
       const {vox,tint,dmg}=src;
-      for(let k=0;k<count;k++){
+      if(!moved)for(let k=0;k<count;k++){
         const i=cells[k];vox[i]=0;
         if(tint)tint[i]=0;
         if(dmg)dmg[i]=0;
       }
       src.activeN-=count;src.damaged=src.massDirty=src.pointsDirty=true;
-      markRenderBox(src,minX,minY,minZ,maxX,maxY,maxZ);
+      markRenderBox(src,minX,minY,minZ,maxX,maxY,maxZ,b);
     }else for(let k=0;k<count;k++)detachVoxelSilently(src,cells[k]);
     if(src.isStatic)seedTopple(b,src,bx,by,bz);
     if(src.isStatic&&count>600&&!src.propRelease){
@@ -3337,9 +3396,10 @@ void main(){
   /* Split a body into all of its connected components. */
   function splitComponents(b,ctx){
     if(b.removed||b.isStatic||!b.activeN)return;
-    ensureMark(b);reserveFlood(b.activeN);
+    reserveFlood(b.activeN);
     const left=findMajority(b);
     if(left===0){b.connectedCells=b.activeN;return;}
+    ensureMark(b);
     const epoch=nextMarkEpoch(),mark=b.mark,components=[];
     let used=0;
     for(let k=0;k<b.indexCount&&used<(left>0?left:b.activeN);k++){
@@ -3363,19 +3423,31 @@ void main(){
     fractureLabels=new Uint8Array(n);fractureCells=new Int32Array(n);
   }
   function nearestSolid(b,point,occupied=b.occupied){
-    const {vs,nx,nz,layer,indexCount}=b;
-    let nearest=occupied[0],nd=Infinity;
+    const {vs,nx,nz,indexCount}=b;
+    let nearest=occupied[0],nd=Infinity,row=-nx,dy2=0,dz2=0;
     for(let j=0;j<indexCount;j++){
       const i=occupied[j];
-      const dx=(i%nx+0.5)*vs-point.x,dy=((i/layer|0)+0.5)*vs-point.y,dz=(((i/nx)|0)%nz+0.5)*vs-point.z;
-      const d=dx*dx+dy*dy+dz*dz;if(d<nd){nd=d;nearest=i;}
+      if(i>=row+nx){
+        const line=(i/nx)|0,y=(line/nz)|0;
+        const dy=(y+0.5)*vs-point.y,dz=(line-y*nz+0.5)*vs-point.z;
+        row=line*nx;dy2=dy*dy;dz2=dz*dz;
+      }
+      if(dy2+dz2>=nd)continue;
+      const dx=(i-row+0.5)*vs-point.x;
+      const d=dx*dx+dy2+dz2;if(d<nd){nd=d;nearest=i;}
     }
     return nearest;
   }
   function labelFractures(b,occupied,indexCount,pieces){
-    const {vs,nx,nz,layer}=b,seeds=fractureSeeds;
+    const {vs,nx,nz}=b,seeds=fractureSeeds;
+    let row=-nx,y=0,z=0;
     for(let j=0;j<indexCount;j++){
-      const i=occupied[j],x=(i%nx+0.5)*vs,y=((i/layer|0)+0.5)*vs,z=(((i/nx)|0)%nz+0.5)*vs;
+      const i=occupied[j];
+      if(i>=row+nx){
+        const line=(i/nx)|0,gy=(line/nz)|0;
+        row=line*nx;y=(gy+0.5)*vs;z=(line-gy*nz+0.5)*vs;
+      }
+      const x=(i-row+0.5)*vs;
       let bestK=0,bestD=Infinity;
       for(let k=0;k<pieces;k++){
         const dx=x-seeds[k*3],dy=y-seeds[k*3+1],dz=z-seeds[k*3+2];
@@ -3401,6 +3473,9 @@ void main(){
     }
     fractureOffsets.fill(0);
     labelFractures(b,occupied,indexCount,pieces);
+    return partitionFractures(occupied,indexCount,pieces);
+  }
+  function partitionFractures(occupied,indexCount,pieces){
     const groups=[];
     let offset=0;
     for(let k=0;k<pieces;k++){
@@ -3429,7 +3504,7 @@ void main(){
     const parts=[];
     for(let k=1;k<groups.length;k++){
       if(groups[k].length<1)continue;
-      const piece=releaseIsland(b,groups[k],null);
+      const piece=releaseIsland(b,groups[k],null,false,0,true);
       if(!piece)continue;
       parts.push(piece);
     }
@@ -3557,14 +3632,28 @@ void main(){
     }
     let removed=0,chips=0;
     const chipEvery=max(1,floor(acc/160));
-    for(const i of crushRubble){
+    // Rubble indices are unique and ordered. Dynamic grids have no
+    // collision boxes or integrity bonds. Keep the individual edit order
+    // for chips and connectivity, but notify the body just once.
+    const seeds=b.editSeedsFrom||(b.editSeedsFrom=[]),tint=b.tint,dmg=b.dmg;
+    for(let k=0;k<crushRubble.length;k++){
+      const i=crushRubble[k];
       if(!vox[i])continue;
       if(removed%chipEvery===0&&chips<160){
         voxelWorldCenter(b,i,tmpA);pointVelocity(b,tmpA,tmpB);
         tmpB.x+=(rand()-0.5)*6;tmpB.y=abs(tmpB.y)*0.2+rand()*2;tmpB.z+=(rand()-0.5)*6;
         spawnVoxelDebris(b,i,tmpA,tmpB,1.4,1);chips++;
       }
-      if(removeVoxel(b,i))removed++;
+      if(b.explosive){removeVoxel(b,i);removed++;continue;}
+      vox[i]=0;
+      if(dmg)dmg[i]=0;
+      if(tint)tint[i]=0;
+      markRenderAround(b,i%bnx,(i/layer)|0,((i/bnx)|0)%bnz);
+      seeds.push(i);removed++;
+    }
+    if(removed&&!b.explosive){
+      b.activeN-=removed;b.damaged=b.massDirty=b.pointsDirty=true;
+      editBodies.add(b);
     }
     destroyedPending+=removed;
     /* The section keeps the share of its approach the crushing did not use. */
@@ -4086,7 +4175,27 @@ void main(){
 
   /* Points of body P inside body G's voxels (both dynamic). sign=+1 when P
      is the contact's body A. */
-  function pointsIntoBody(P,G,sign,A){
+  // Most sampled corners miss the other body's box. Keep this scan
+  // independent of the contact solver so it needs only the two sets of
+  // bounds and the world positions. Retain the exact order of hits.
+  const pointOffsets=new Int32Array(MAX_BODY_POINTS);
+  function overlapPoints(W,n,runs,minX,maxX,minY,maxY,minZ,maxZ){
+    let hits=0;
+    const stride=runs?POINT_RUN*3:n*3;
+    for(let i=0,o=0;i<n*3;i+=stride,o+=6){
+      if(runs&&(runs[o]>maxX||runs[o+1]<minX||runs[o+2]>maxY||runs[o+3]<minY||
+          runs[o+4]>maxZ||runs[o+5]<minZ))continue;
+      const end=min(i+stride,n*3);
+      for(let j=i;j<end;j+=3){
+        const x=W[j];if(x<minX||x>maxX)continue;
+        const y=W[j+1];if(y<minY||y>maxY)continue;
+        const z=W[j+2];if(z<minZ||z>maxZ)continue;
+        pointOffsets[hits++]=j;
+      }
+    }
+    return hits;
+  }
+  function pointsIntoBody(P,G,sign){
     const W=bodyWorldPoints(P),n=P.pointCount;
     // A single pair costs less to test directly than to build bounds.
     let runs=null;
@@ -4095,19 +4204,14 @@ void main(){
       if(P.pointQueries===2)pointRuns(P,W,n);
       if(P.pointQueries>=2)runs=P.pointRuns;
     }
+    const hits=overlapPoints(W,n,runs,G.minX,G.maxX,G.minY,G.maxY,G.minZ,G.maxZ);
+    if(!hits)return 0;
     const R=G.R,gx=G.pos.x,gy=G.pos.y,gz=G.pos.z,com=G.com,vs=G.vs;
     const vP=P.motion.vel,wP=P.motion.angVel,vG=G.motion.vel,wG=G.motion.angVel;
     const pS=P.motion.sleeping,gS=G.motion.sleeping;
-    const minX=G.minX,maxX=G.maxX,minY=G.minY,maxY=G.maxY,minZ=G.minZ,maxZ=G.maxZ;
     let found=0;
-    for(let k=0;k<n;k++){
-      if(runs&&k%POINT_RUN===0){
-        const o=k/POINT_RUN*6;
-        if(runs[o]>maxX||runs[o+1]<minX||runs[o+2]>maxY||runs[o+3]<minY||
-           runs[o+4]>maxZ||runs[o+5]<minZ){k+=POINT_RUN-1;continue;}
-      }
-      const x=W[k*3],y=W[k*3+1],z=W[k*3+2];
-      if(x<minX||x>maxX||y<minY||y>maxY||z<minZ||z>maxZ)continue;
+    for(let k=0;k<hits;k++){
+      const j=pointOffsets[k],x=W[j],y=W[j+1],z=W[j+2];
       const dx=x-gx,dy=y-gy,dz=z-gz;
       const lx=(R[0]*dx+R[3]*dy+R[6]*dz+com.x)/vs,ly=(R[1]*dx+R[4]*dy+R[7]*dz+com.y)/vs,
         lz=(R[2]*dx+R[5]*dy+R[8]*dz+com.z)/vs;
@@ -4135,8 +4239,8 @@ void main(){
     rawCount=0;
     /* Test the body with fewer points into the other first; both directions
        are needed so corners and edges of either body are caught. */
-    pointsIntoBody(a,b,1,a);
-    pointsIntoBody(b,a,-1,a);
+    pointsIntoBody(a,b,1);
+    pointsIntoBody(b,a,-1);
     if(!rawCount)return;
     const ma=bodyMaterial(a),mb=bodyMaterial(b);
     emitManifold(a,b,null,Math.sqrt(ma.friction*mb.friction),Math.max(ma.restitution,mb.restitution));
@@ -4985,7 +5089,8 @@ void main(){
     if(!deferVisuals)syncVisuals();
     flushDestroyed();
   }
-  let visualPhysicsStamp=-1;
+  const MESH_SLOTS=32,MESH_MS=3,MESH_DEADLINE_MS=4.4;
+  let visualPhysicsStamp=-1,remeshCarry=0,meshDeferred=false;
   function syncVisuals(frameStart){
     // At 120 Hz, interpolation frames have no rigid solve. Prepare the
     // exact next contact samples there, when there is time. Any further
@@ -5005,7 +5110,22 @@ void main(){
       ud.minX=b.minX;ud.maxX=b.maxX;ud.minZ=b.minZ;ud.maxZ=b.maxZ;
       ud.sleeping=b.sleeping;
     }
-    flushRenderQueue(32,3);
+    // Reserve time for effects, glass, shadows and draw submission. If
+    // less than half a millisecond remains, avoid unpacking a batch and
+    // uploading the whole window grid twice for a single cut. Keep all
+    // dirty chunks queued and reclaim up to one frame's unused slots.
+    // A second late frame must make progress even under sustained load.
+    if(frameStart===undefined||!renderQueue.size){
+      if(renderQueue.size)flushRenderQueue(MESH_SLOTS,MESH_MS);
+      remeshCarry=0;meshDeferred=false;
+    }else{
+      const limit=MESH_SLOTS+remeshCarry,start=remeshCount;
+      const available=min(MESH_MS,frameStart+MESH_DEADLINE_MS-clockNow());
+      if(meshDeferred||available>=0.5)flushRenderQueue(limit,meshDeferred?max(1,available):available);
+      const built=remeshCount-start;
+      meshDeferred=renderQueue.size>0&&built===0;
+      remeshCarry=renderQueue.size?min(MESH_SLOTS,limit-built):0;
+    }
     if(betweenSteps&&frameStart!==undefined){
       // Leave room in the 8.33 ms presentation interval for both draws.
       const deadline=frameStart+4;
@@ -5056,8 +5176,16 @@ void main(){
       fractureSeeds[k*3+1]=((i/st.layer|0)+0.5)*st.vs;
       fractureSeeds[k*3+2]=(((i/st.nx)|0)%st.nz+0.5)*st.vs;
     }
-    labelFractures(st,indices,n,4);
     fractureOffsets.fill(0);
+    labelFractures(st,indices,n,4);
+    partitionFractures(indices,n,4);
+    fractureOffsets.fill(0);
+    // No layer projection is live at cook time. Its eight bytes per
+    // cell fit six independent byte fields for a dry partition move.
+    const temp=new Uint8Array(crushDepth.buffer,0,st.count*6);
+    const channel=k=>temp.subarray(st.count*k,st.count*(k+1));
+    movePartition(cells,st.nx,st.nz,channel(0),channel(1),channel(2),fractureCells,
+      channel(3),channel(4),channel(5),st.nx,st.nz,0,0,0);
   }
   /* After authoring: let props released as bodies (furniture, barrels)
      come to rest, then size every undamaged structure's bonds for the
