@@ -4,6 +4,32 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {createVoxelRuntime}=require('../support/voxel-runtime.cjs');
 
+test('sprite drag survives compaction, slot reuse and time changes without redundant uploads',()=>{
+  const runtime=createVoxelRuntime({seed:8103});
+  const result=runtime.json(`(()=>{
+    const p=subject.__probe,pool=p.createSpritePool(66,false);
+    const emit=(life,drag)=>p.emitSprite(pool,0,0,0,3,0,0,1,0,life,1,1,1,1,drag,0);
+    for(let i=0;i<65;i++)emit(0.001,1);
+    emit(5,1.73);
+    const check=dt=>{
+      const expected=Array.from(pool.vx,(v,i)=>Math.fround(v*Math.exp(-pool.drag[i]*dt)));
+      p.stepSprites(pool,dt);
+      for(let i=0;i<pool.count;i++)if(pool.vx[i]!==expected[i])throw Error('drag mismatch at '+i);
+      p.refreshSprites(pool);
+      const version=pool.stream.version;
+      p.refreshSprites(pool);
+      if(pool.stream.version!==version)throw Error('duplicate sprite upload');
+      return pool.mesh.geometry.instanceCount;
+    };
+    const counts=[check(1/60),check(1/60)];
+    for(let i=0;i<66;i++)emit(5,2.2+i*0.04);
+    p.refreshSprites(pool);
+    counts.push(pool.mesh.geometry.instanceCount,check(1/60),check(1/120));
+    return counts;
+  })()`);
+  assert.deepEqual(result,[1,1,66,66,66]);
+});
+
 test('large wall transfers its clean meshes and exposes the exact cut even across chunk seams',()=>{
   const runtime=createVoxelRuntime({seed:8101});
   const result=runtime.json(`(()=>{

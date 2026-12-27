@@ -66,12 +66,12 @@ test('batched voxel surfaces and actor pivots match individual color and shadow 
       const lens=new THREE.Mesh(new THREE.BoxGeometry(0.35,0.35,0.15),
         new THREE.MeshPhongMaterial({transparent:true,opacity:0.5}));
       lens.position.z=0.35;parts[0].add(lens);
-      // Force the matrix texture to grow, then reuse rows when whole
-      // groups leave the view. A stale row would move an unrelated rig.
+      // Cross the initial 256-slot capacity with three-part groups
+      // straddling row boundaries. Hide half and reuse the first texture.
       const extras=[];
-      for(let i=0;i<17;i++){
+      for(let i=0;i<85;i++){
         const group=new THREE.Group();
-        group.position.set((i-8)*0.4,1.9,-0.4);
+        group.position.set((i%17-8)*0.4,1.9-Math.floor(i/17)*0.55,-0.4);
         for(let j=0;j<3;j++){
           const part=parts[j+1].clone();
           part.position.set(0,j*0.16,0);
@@ -137,6 +137,8 @@ test('batched voxel surfaces and actor pivots match individual color and shadow 
       blocks[1].inner.children[0].visible=true;
       actor.group.visible=false;
       renderer.shadowMap.enabled=false;
+      frames.push(compare());
+      renderer.shadowMap.enabled=true;
       frames.push(compare());
       renderer.setRenderTarget(null);target.dispose();
       return {frames,safety:__browserInputSafety.state()};

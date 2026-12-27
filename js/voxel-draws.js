@@ -10,32 +10,60 @@ function createVoxelDraws(renderer,scene){
   let frame=1;
   const mv=new THREE.Matrix4(),normal=new THREE.Matrix3(),sphere=new THREE.Sphere();
 
-  // Large uniform arrays are copied inline into Chromium's command
-  // buffer for every group, in both passes. Stream the same Float32
-  // matrices once and select one row per visible group instead.
-  // Each slot stores view, world, normal and shadow view (4+4+3+4 texels).
+  // Each part needs 15 texels for view, world, normal and shadow view.
+  // Pack visible groups end to end. Small rigs and large facades often
+  // use only a fraction of a row. Rotate the GPU textures so a new
+  // upload needn't overwrite one still being sampled by an earlier draw.
   const width=15*size,rowSize=width*4;
-  const palette=new THREE.DataTexture(new Float32Array(16*rowSize),width,16,
-    THREE.RGBAFormat,THREE.FloatType);
-  function reserveRow(row){
-    const image=palette.image;
-    if(row===image.height){
-      const next=new Float32Array(image.data.length+8*rowSize);
-      next.set(image.data);
-      image.data=next;image.height+=8;
+  let matrices=new Float32Array(16*rowSize);
+  const palettes=Array.from({length:3},()=>new THREE.DataTexture(
+    matrices,width,16,THREE.RGBAFormat,THREE.FloatType));
+  const paletteUniform={value:palettes[0]};
+  function reserveSlots(end){
+    if(end*60>matrices.length){
+      const next=new Float32Array(matrices.length*2);
+      next.set(matrices);
+      matrices=next;
     }
-    return image.data;
+    return matrices;
   }
-  function bindMatrices(material,row,base){
+  function uploadSlots(slots){
+    const palette=palettes[frame%palettes.length];
+    const rows=Math.ceil(slots/size);
+    const image=palette.image;
+    if(image.height!==rows||image.data.buffer!==matrices.buffer){
+      image.data=matrices.subarray(0,rows*rowSize);
+      image.height=rows;
+    }
+    palette.needsUpdate=true;
+    paletteUniform.value=palette;
+  }
+  // Three r128 rebinds every attribute for every InstancedMesh draw
+  // because the instance buffers can vary by object. Our batches own
+  // their geometry and buffers, so they can reuse the vertex bindings.
+  // Split matrices into four attributes for Three's instancing chunks.
+  const instanceColumns=`#define USE_INSTANCING
+attribute vec4 pivot0, pivot1, pivot2, pivot3;
+#define instanceMatrix mat4(pivot0,pivot1,pivot2,pivot3)
+`;
+  function instanceTransforms(geometry,count){
+    const transforms=new THREE.InstancedInterleavedBuffer(new Float32Array(count*16),16);
+    for(let i=0;i<4;i++)
+      geometry.setAttribute('pivot'+i,new THREE.InterleavedBufferAttribute(transforms,4,i*4));
+    geometry.instanceCount=count;
+    return transforms;
+  }
+  function bindMatrices(material,baseSlot,base,instanced){
     material.onBeforeCompile=shader=>{
       if(base)base.onBeforeCompile(shader,renderer);
-      shader.uniforms.surfaceMatrices={value:palette};
-      shader.uniforms.surfaceRow=row;
+      shader.uniforms.surfaceMatrices=paletteUniform;
+      shader.uniforms.surfaceBase=baseSlot;
       const declarations=`attribute float surface;
 uniform highp sampler2D surfaceMatrices;
-uniform int surfaceRow;
+uniform int surfaceBase;
 vec4 columnAt(int i){
-  return texelFetch(surfaceMatrices,ivec2(int(surface)*15+i,surfaceRow),0);
+  int slot=surfaceBase+int(surface);
+  return texelFetch(surfaceMatrices,ivec2((slot%${size})*15+i,slot/${size}),0);
 }
 mat4 matrixAt(int i){
   return mat4(columnAt(i),columnAt(i+1),columnAt(i+2),columnAt(i+3));
@@ -49,13 +77,14 @@ mat4 matrixAt(int i){
           .replace('#include <worldpos_vertex>',
             THREE.ShaderChunk.worldpos_vertex.replace('modelMatrix','matrixAt(4)'));
       }
-      shader.vertexShader=declarations+src.replace('void main() {',`void main() {
+      shader.vertexShader=(instanced?instanceColumns:'')+declarations+src.replace('void main() {',`void main() {
         mat4 surfaceView=matrixAt(${base?0:11});
         if(surfaceView[3][3]==0.0){gl_Position=vec4(2.,2.,2.,1.);return;}`)
         .replace('#include <project_vertex>',
           THREE.ShaderChunk.project_vertex.replace('modelViewMatrix','surfaceView'));
     };
-    material.customProgramCacheKey=()=>base?'surface-'+base.type+'-'+base.customProgramCacheKey():'surface-depth-v1';
+    const prefix=instanced?'pivot-':'surface-';
+    material.customProgramCacheKey=()=>prefix+(base?base.type+'-'+base.customProgramCacheKey():'depth');
   }
   function pack(parts,rig=false){
     let vertices=0,indices=0;
@@ -155,27 +184,30 @@ mat4 matrixAt(int i){
     while(parts.length){
       const group=parts.splice(0,size);
       const count=group.reduce((n,p)=>n+p.mesh.count,0);
-      const base=group[0].mesh,geometry=base.geometry.clone();
-      const mesh=new THREE.InstancedMesh(geometry,base.material.clone(),count);
+      const base=group[0].mesh,geometry=new THREE.InstancedBufferGeometry().copy(base.geometry);
+      const mesh=new THREE.Mesh(geometry,base.material.clone());
+      const transforms=instanceTransforms(geometry,count);
       const colors=new Float32Array(count*3),slots=new Uint8Array(count);
       let first=0;
       for(let k=0;k<group.length;k++){
         const m=group[k].mesh;
-        mesh.instanceMatrix.array.set(m.instanceMatrix.array,first*16);
-        colors.set(m.instanceColor.array,first*3);
+        transforms.array.set(m.instanceMatrix.array.subarray(0,m.count*16),first*16);
+        colors.set(m.instanceColor.array.subarray(0,m.count*3),first*3);
         slots.fill(k,first,first+m.count);first+=m.count;
         group[k].start=0;group[k].end=first;
       }
       geometry.setAttribute('surface',new THREE.InstancedBufferAttribute(slots,1));
-      mesh.instanceColor=new THREE.InstancedBufferAttribute(colors,3);
+      geometry.setAttribute('color',new THREE.InstancedBufferAttribute(colors,3));
+      mesh.material.vertexColors=true;
       addGroup(mesh,group,true);
     }
   }
   function addGroup(mesh,parts,actors){
-    const row={value:0};
+    const baseSlot={value:0};
     const base=parts[0].mesh.material,material=mesh.material;
     const depth=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
-    bindMatrices(material,row,base);bindMatrices(depth,row);
+    const instanced=mesh.geometry.isInstancedBufferGeometry;
+    bindMatrices(material,baseSlot,base,instanced);bindMatrices(depth,baseSlot,null,instanced);
 
     mesh.customDepthMaterial=depth;mesh.castShadow=true;mesh.receiveShadow=parts[0].mesh.receiveShadow;
     mesh.matrixAutoUpdate=false;mesh.frustumCulled=false;mesh.raycast=()=>{};
@@ -183,12 +215,12 @@ mat4 matrixAt(int i){
     for(const p of parts)p.packed=true;
     // Three r128 draws depth first, then invokes onBeforeRender for
     // the camera. Avoid processing a shadow-only span again in color.
-    const group={mesh,parts,row,actors,base,remaining:parts.length,start:0,end:0};
+    const group={mesh,parts,baseSlot,actors,base,remaining:parts.length,start:0,end:0};
     mesh.onBeforeRender=()=>setRange(mesh,group.start,group.end);
     groups.push(group);
   }
   function setRange(mesh,start,end){
-    if(mesh.isInstancedMesh)mesh.count=end;
+    if(mesh.geometry.isInstancedBufferGeometry)mesh.geometry.instanceCount=end;
     else mesh.geometry.setDrawRange(start,end-start);
   }
   function consider(mesh,inView,worldSphere){
@@ -229,9 +261,9 @@ mat4 matrixAt(int i){
     candidates.length=0;
     if(shadows)sun.shadow.updateMatrices(sun);
     const shadowFrustum=shadows&&sun.shadow.getFrustum();
-    let rows=0;
+    let slots=0;
     for(let i=groups.length-1;i>=0;i--){
-      const {mesh,parts,row,actors,base}=groups[i];
+      const {mesh,parts,baseSlot,actors,base}=groups[i];
       // Discard sparse pages before suppressing any original draws. Live
       // parts can form a new group next frame, releasing stale GPU storage.
       if(!actors&&groups[i].remaining<parts.length/2){
@@ -240,11 +272,11 @@ mat4 matrixAt(int i){
         groups.splice(i,1);
         continue;
       }
-      const data=reserveRow(rows);
-      row.value=rows;
+      const data=reserveSlots(slots+parts.length);
+      baseSlot.value=slots;
       let first=Infinity,end=0,shadowFirst=Infinity,shadowEnd=0,remaining=0;
       for(let k=0;k<parts.length;k++){
-        const p=parts[k],o=rows*rowSize+k*60;
+        const p=parts[k],o=(slots+k)*60;
         // A zero bottom-right entry masks the slot independently in each pass.
         data[o+15]=data[o+59]=0;
         if(!p)continue;
@@ -287,11 +319,11 @@ mat4 matrixAt(int i){
       groups[i].remaining=remaining;
       mesh.castShadow=shadowEnd>0;mesh.visible=end>0||mesh.castShadow;
       if(!mesh.visible)continue;
-      rows++;
+      slots+=parts.length;
       groups[i].start=end?first:0;groups[i].end=end;
       if(mesh.castShadow)setRange(mesh,shadowFirst,shadowEnd);
     }
-    if(rows)palette.needsUpdate=true;
+    if(slots)uploadSlots(slots);
     frame++;
   }
   // Collect consecutive runs in Three's back-to-front order. Unrelated
@@ -300,7 +332,8 @@ mat4 matrixAt(int i){
   const effectRuns=new Map(),transparent=[],depthPoint=new THREE.Vector3();
   const batchSize=32;
   function effectBatch(source){
-    const g=source.geometry.clone(),material=source.material.clone();
+    const g=new THREE.InstancedBufferGeometry().copy(source.geometry),material=source.material.clone();
+    const transforms=instanceTransforms(g,batchSize).setUsage(THREE.DynamicDrawUsage);
     const color=new THREE.InstancedBufferAttribute(new Float32Array(4*batchSize),4);
     g.setAttribute('effectColor',color.setUsage(THREE.DynamicDrawUsage));
     const lit=material.isMeshLambertMaterial;
@@ -313,7 +346,7 @@ mat4 matrixAt(int i){
     material.onBeforeCompile=shader=>{
       // Upload the original model-view and normal matrices. Multiplying
       // the view in the shader instead loses precision on distant shots.
-      shader.vertexShader='attribute vec4 effectColor; flat varying vec4 tint;\n'+
+      shader.vertexShader=instanceColumns+'attribute vec4 effectColor; flat varying vec4 tint;\n'+
         (lit?'attribute vec3 effectN0,effectN1,effectN2;\n':'')+shader.vertexShader
         .replace('#include <defaultnormal_vertex>',
           'vec3 transformedNormal=mat3(effectN0,effectN1,effectN2)*objectNormal;')
@@ -324,17 +357,16 @@ mat4 matrixAt(int i){
       shader.fragmentShader='flat varying vec4 tint;\n'+shader.fragmentShader
         .replace('#include <color_fragment>','diffuseColor*=tint;');
     };
-    const mesh=new THREE.InstancedMesh(g,material,batchSize);
-    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const mesh=new THREE.Mesh(g,material);
     mesh.frustumCulled=false;mesh.matrixAutoUpdate=false;mesh.raycast=()=>{};
     scene.add(mesh);
-    return {mesh,normals,color};
+    return {mesh,transforms,normals,color};
   }
   // Let the offscreen city pass compile each variant and allocate its
   // instance buffers. No live effect is spawned during loading.
   function primeEffect(source){
     const first=effectBatch(source);
-    first.mesh.count=0;
+    first.mesh.geometry.instanceCount=0;
     effectRuns.set(source.geometry,{used:1,batches:[first]});
   }
   function effectOrder(a,b){return b.depth-a.depth||a.mesh.id-b.mesh.id;}
@@ -370,20 +402,20 @@ mat4 matrixAt(int i){
       let pool=effectRuns.get(source.geometry);
       if(!pool){pool={used:0,batches:[]};effectRuns.set(source.geometry,pool);}
       if(pool.used===pool.batches.length)pool.batches.push(effectBatch(source));
-      const {mesh,normals,color}=pool.batches[pool.used++];
-      mesh.visible=true;mesh.count=i-start;mesh.matrixWorld.copy(source.matrixWorld);
+      const {mesh,transforms,normals,color}=pool.batches[pool.used++],count=i-start;
+      mesh.visible=true;mesh.geometry.instanceCount=count;mesh.matrixWorld.copy(source.matrixWorld);
       for(let j=start;j<i;j++){
         const m=transparent[j].mesh,k=j-start,{r,g,b}=m.material.color;
         mv.multiplyMatrices(view.matrixWorldInverse,m.matrixWorld);
-        mesh.setMatrixAt(k,mv);
+        mv.toArray(transforms.array,k*16);
         color.setXYZW(k,r,g,b,m.material.opacity);
         if(normals)normal.getNormalMatrix(mv).toArray(normals.array,k*9);
         m.visible=false;hidden.push(m);
       }
-      mesh.instanceMatrix.updateRange.count=mesh.count*16;
-      color.updateRange.count=mesh.count*4;
-      mesh.instanceMatrix.needsUpdate=color.needsUpdate=true;
-      if(normals){normals.updateRange.count=mesh.count*9;normals.needsUpdate=true;}
+      transforms.updateRange.count=count*16;
+      color.updateRange.count=count*4;
+      transforms.needsUpdate=color.needsUpdate=true;
+      if(normals){normals.updateRange.count=count*9;normals.needsUpdate=true;}
     }
     // Pooled records must not retain detached dust or obsolete chunk grids.
     for(const item of transparent)item.mesh=null;

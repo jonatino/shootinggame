@@ -4,6 +4,37 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {createRuntime}=require('../support/game-runtime.cjs');
 
+test('boot probes skip distant grids and still find a voxel edge and the floor under a cut',()=>{
+  const runtime=createRuntime({gameplay:true,seed:623});
+  const result=runtime.json(`(()=>{
+    __clearTinyWorld();__setPlayer([0,0,0]);tilt.updateWorldMatrix(true,false);
+    let near=0,far=0;
+    function block(x){
+      const st=voxelPhysics.registerBuilding({x,y:0.25,z:0,width:1,height:0.5,depth:1,
+        voxelSize:0.25,shape:'solid',simulateLoads:false});
+      const cast=st.mesh.raycast;
+      st.mesh.raycast=function(...args){if(x)far++;else near++;return cast.apply(this,args);};
+      return st;
+    }
+    block(50);const st=block(0);
+    function probe(x){
+      const out=V(),normal=V();
+      plantGroundFoot(tilt.worldToLocal(V(x,0,0.125)),out,normal);
+      return [out.y,normal.y];
+    }
+    const edge=probe(st.maxX),before=probe(0.125);
+    voxelPhysics.carveSphere(V(0.125,0.375,0.125),0.08,{power:1.2,only:st,noise:0});
+    const after=probe(0.125);
+    return {near,far,edge,before,after};
+  })()`);
+  assert.equal(result.far,0);
+  assert.equal(result.near,3);
+  for(const [p,y] of [[result.edge,0.66],[result.before,0.66],[result.after,0.41]]){
+    assert.ok(Math.abs(p[0]-y)<1e-6,JSON.stringify(result));
+    assert.equal(p[1],1);
+  }
+});
+
 test('both boots face forward with level soles in the first rendered pose',()=>{
   const runtime=createRuntime({gameplay:true,seed:621});
   const boots=runtime.json(`(()=>{

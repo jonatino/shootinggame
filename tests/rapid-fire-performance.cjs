@@ -8,8 +8,8 @@ const {openGamePage,fixedReplayLoop}=require('./support/browser-runtime.cjs');
 
 (async()=>{
   const label=process.argv[2]||'current',source=process.argv[3],mode=process.argv[4]||'fire';
-  const hz=process.argv[5]==='fixed120'?120:60;
-  const fixed=hz===120||process.argv[5]==='fixed';
+  const hz=process.argv[5]==='fixed1000'?1000:process.argv[5]==='fixed120'?120:60;
+  const fixed=hz!==60||process.argv[5]==='fixed';
   assert.match(label,/^[a-zA-Z0-9_-]+$/);
   assert.ok(['fire','look'].includes(mode));
   const scriptSourceRoot=source&&source!=='-'?source:undefined;
@@ -65,9 +65,9 @@ const {openGamePage,fixedReplayLoop}=require('./support/browser-runtime.cjs');
     const cdp=await runtime.context.newCDPSession(page);
     const finishTrace=await startRenderTrace(cdp,page,'__rapidPerf');
     await cdp.send('Profiler.enable');await cdp.send('Profiler.start');
-    if(fixed)for(let batch=0;batch<10*hz/30;batch++)await page.evaluate(rate=>{
-      for(let i=0;i<30;i++)__rapidPerf.step(1/rate,__rapidPerf.frames.length/rate);
-    },hz);
+    if(fixed)for(let start=0;start<10*hz;start+=30)await page.evaluate(({rate,count})=>{
+      for(let i=0;i<count;i++)__rapidPerf.step(1/rate,__rapidPerf.frames.length/rate);
+    },{rate:hz,count:Math.min(30,10*hz-start)});
     else await page.evaluate(()=>new Promise(resolve=>{
       let first,last;
       function frame(now){

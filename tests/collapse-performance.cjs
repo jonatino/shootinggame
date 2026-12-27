@@ -10,7 +10,8 @@ const {openGamePage,fixedReplayLoop}=require('./support/browser-runtime.cjs');
 
 (async()=>{
   const label=process.argv[2]||'current',source=process.argv[3],scenario=process.argv[4]||'chain';
-  const realtime=process.argv[5]==='realtime',hz=process.argv[5]==='fixed120'?120:60;
+  const realtime=process.argv[5]==='realtime';
+  const hz=process.argv[5]==='fixed1000'?1000:process.argv[5]==='fixed120'?120:60;
   assert.match(label,/^[a-zA-Z0-9_-]+$/,'use a filename-safe benchmark label');
   assert.ok(['house','chain','tower'].includes(scenario),'scenario must be house, chain or tower');
   fs.mkdirSync('test-results',{recursive:true});
@@ -87,9 +88,9 @@ const {openGamePage,fixedReplayLoop}=require('./support/browser-runtime.cjs');
       }
       requestAnimationFrame(frame);
     }));
-    else for(let batch=0;batch<8*hz/30;batch++)await page.evaluate(rate=>{
-      for(let frame=0;frame<30;frame++)__collapsePerf.step(1/rate);
-    },hz);
+    else for(let start=0;start<8*hz;start+=30)await page.evaluate(({rate,count})=>{
+      for(let frame=0;frame<count;frame++)__collapsePerf.step(1/rate);
+    },{rate:hz,count:Math.min(30,8*hz-start)});
     const {profile}=await cdp.send('Profiler.stop');
     const result=await page.evaluate(()=>({frames:__collapsePerf.frames,stats:voxelPhysics.stats(),
       removed:__collapsePerf.structures-voxelPhysics.stats().voxels,

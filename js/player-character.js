@@ -590,13 +590,26 @@ function toTiltLocal(world,out){
   return out;
 }
 
+const footCandidates=[],footHits=[];
 function plantGroundFoot(localTarget,worldOut,normalOut,clearance=0){
   normalOut.copy(UP);
   worldOut.copy(localTarget);
   tilt.localToWorld(worldOut);
   groundProbeOrigin.set(worldOut.x,Math.max(worldOut.y+1.35,player.pos.y+1.25),worldOut.z);
   rc.set(groundProbeOrigin,DOWN);rc.far=3.1;rc.near=0.001;
-  const hits=rc.intersectObjects(standables,false);
+  // The foot ray is vertical. Reject distant grids before transforming
+  // the ray into each piece's local frame. Use the live physics bounds
+  // used by the voxel raycast, preserving standable order for tied hits.
+  const {x,y,z}=groundProbeOrigin,margin=1e-6;
+  footCandidates.length=0;
+  for(const mesh of standables){
+    const b=mesh.userData.voxelBody;
+    if(b&&(x<b.minX-margin||x>b.maxX+margin||z<b.minZ-margin||z>b.maxZ+margin||
+        y<b.minY-margin||y-rc.far>b.maxY+margin))continue;
+    footCandidates.push(mesh);
+  }
+  footHits.length=0;
+  const hits=rc.intersectObjects(footCandidates,false,footHits);
   for(const hit of hits){
     normalOut.copy(wn(hit,hit.object,worldNormalScratch));
     if(normalOut.y<0.55)continue;

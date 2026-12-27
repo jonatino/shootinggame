@@ -988,7 +988,9 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   }
   /* XZ hash of static bodies for world point queries. */
   const staticGrid=new Map();
-  function staticGridKey(x,z){return x*73856093^z*19349663;}
+  // Keep opposite city blocks in distinct buckets. XOR of two signed
+  // products often put (x,z) and (-x,-z) in the same search list.
+  function staticGridKey(x,z){return x*65536+z;}
   function indexStaticBody(st){
     const minX=Math.floor(st.origin.x/STATIC_GRID_CELL),maxX=Math.floor((st.origin.x+st.nx*st.vs)/STATIC_GRID_CELL);
     const minZ=Math.floor(st.origin.z/STATIC_GRID_CELL),maxZ=Math.floor((st.origin.z+st.nz*st.vs)/STATIC_GRID_CELL);
@@ -1011,24 +1013,26 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   // Only penetration needs the coordinates. Boolean probes from flying
   // chips and adjoining faces leave the contact sample untouched.
   const staticSample={body:null,index:0,x:0,y:0,z:0,fx:0,fy:0,fz:0};
+  function sampleVoxel(st,x,y,z,sample){
+    const vs=st.vs,o=st.origin;
+    const fx=(x-o.x)/vs,fy=(y-o.y)/vs,fz=(z-o.z)/vs;
+    if(fx<0||fy<0||fz<0||fx>=st.nx||fy>=st.ny||fz>=st.nz)return false;
+    const cx=fx|0,cy=fy|0,cz=fz|0,i=(cy*st.nz+cz)*st.nx+cx;
+    if(!st.vox[i])return false;
+    if(sample){
+      sample.body=st;sample.index=i;
+      sample.x=cx;sample.y=cy;sample.z=cz;
+      sample.fx=fx-cx;sample.fy=fy-cy;sample.fz=fz-cz;
+    }
+    return true;
+  }
   function staticVoxelAt(x,y,z,ignore,bucket,sample){
     if(!bucket)return false;
     for(let n=0;n<bucket.length;n++){
       const st=bucket[n];
       if(st===ignore||!st.activeN||y>st.solidTop||y<st.minY||
          x<st.minX||x>st.maxX||z<st.minZ||z>st.maxZ)continue;
-      const vs=st.vs,o=st.origin;
-      const fx=(x-o.x)/vs,fy=(y-o.y)/vs,fz=(z-o.z)/vs;
-      if(fx<0||fy<0||fz<0||fx>=st.nx||fy>=st.ny||fz>=st.nz)continue;
-      const cx=fx|0,cy=fy|0,cz=fz|0,i=(cy*st.nz+cz)*st.nx+cx;
-      if(st.vox[i]){
-        if(sample){
-          sample.body=st;sample.index=i;
-          sample.x=cx;sample.y=cy;sample.z=cz;
-          sample.fx=fx-cx;sample.fy=fy-cy;sample.fz=fz-cz;
-        }
-        return true;
-      }
+      if(sampleVoxel(st,x,y,z,sample))return true;
     }
     return false;
   }
@@ -2590,7 +2594,7 @@ void main(){
     const mesh=new THREE.Mesh(geometry,material);
     mesh.frustumCulled=false;mesh.raycast=noop;geometry.instanceCount=0;mesh.renderOrder=3;
     scene.add(mesh);
-    return {max,mesh,stream,count:0,
+    return {max,mesh,stream,count:0,dirty:false,dragDt:0,decay:new Float64Array(max),
       px:new Float32Array(max),py:new Float32Array(max),pz:new Float32Array(max),
       vx:new Float32Array(max),vy:new Float32Array(max),vz:new Float32Array(max),
       size:new Float32Array(max),grow:new Float32Array(max),life:new Float32Array(max),
@@ -2607,6 +2611,10 @@ void main(){
     pool.px[k]=x;pool.py[k]=y;pool.pz[k]=z;pool.vx[k]=vx;pool.vy[k]=vy;pool.vz[k]=vz;
     pool.size[k]=size;pool.grow[k]=grow;pool.life[k]=life;pool.age[k]=0;
     pool.r[k]=r;pool.g[k]=g;pool.b[k]=b;pool.alpha[k]=alpha;pool.drag[k]=drag;pool.lift[k]=lift;
+    // Cache from the stored Float32 coefficient, just as stepSprites
+    // would read it. A recycled slot can have a different material.
+    pool.decay[k]=exp(-pool.drag[k]*pool.dragDt);
+    pool.dirty=true;
     pool.angle[k]=rand()*6.283;pool.spin[k]=(rand()-0.5)*1.2;
     return k;
   }
@@ -2636,10 +2644,16 @@ void main(){
     return dustScratch;
   }
   function stepSprites(pool,dt){
+    if(!pool.count)return;
+    if(pool.dragDt!==dt){
+      pool.dragDt=dt;
+      for(let k=0;k<pool.count;k++)pool.decay[k]=exp(-pool.drag[k]*dt);
+    }
+    pool.dirty=true;
     for(let k=0;k<pool.count;k++){
       if(pool.age[k]>=pool.life[k])continue;
       pool.age[k]+=dt;
-      const drag=exp(-pool.drag[k]*dt);
+      const drag=pool.decay[k];
       pool.vx[k]*=drag;pool.vy[k]=pool.vy[k]*drag+pool.lift[k]*dt;pool.vz[k]*=drag;
       pool.px[k]+=pool.vx[k]*dt;pool.py[k]+=pool.vy[k]*dt;pool.pz[k]+=pool.vz[k]*dt;
       pool.size[k]=max(0.01,pool.size[k]+pool.grow[k]*dt);
@@ -2647,6 +2661,9 @@ void main(){
     }
   }
   function refreshSprites(pool){
+    // Presentation can run several times between simulation ticks.
+    if(!pool.dirty)return;
+    pool.dirty=false;
     const m=pool.stream.array;
     let n=0;
     for(let k=0;k<pool.count;k++){
@@ -2671,7 +2688,7 @@ void main(){
   }
   function compactSprites(pool){
     let n=0;
-    const keys=['px','py','pz','vx','vy','vz','size','grow','life','age','r','g','b','alpha','drag','lift','angle','spin'];
+    const keys=['px','py','pz','vx','vy','vz','size','grow','life','age','r','g','b','alpha','drag','decay','lift','angle','spin'];
     for(let k=0;k<pool.count;k++){
       if(pool.age[k]>=pool.life[k])continue;
       if(n!==k)for(const key of keys)pool[key][n]=pool[key][k];
@@ -4132,8 +4149,8 @@ void main(){
     let nearCount=0;
     for(const st of staticNear)if(a.minY-0.02<=st.solidTop)staticNear[nearCount++]=st;
     staticNear.length=nearCount;
-    const hasStatic=nearCount>0;
-    if(!nearGround&&!hasStatic)return;
+    if(!nearGround&&!nearCount)return;
+    const only=nearCount===1?staticNear[0]:null;
     const W=bodyWorldPoints(a),n=a.pointCount;
     rawCount=0;
     let mu=0,rest=0,muN=0;
@@ -4145,18 +4162,20 @@ void main(){
         mu+=0.8;rest+=0.08;muN++;
         continue;
       }
-      if(!hasStatic)continue;
-      let inside=false;
-      for(let s=0;s<staticNear.length;s++){
-        const st=staticNear[s];
-        if(x>=st.minX&&x<st.maxX&&y>=st.minY&&y<st.solidTop&&z>=st.minZ&&z<st.maxZ){inside=true;break;}
-      }
-      if(!inside)continue;
-      // The body query already identified the single candidate in most
-      // cases. At overlapping grids keep the original bucket tie order.
-      const candidates=nearCount===1?staticNear:staticBucketAt(x,z);
       const hit=staticSample;
-      if(!staticVoxelAt(x,y,z,null,candidates,hit))continue;
+      if(only){
+        if(y<only.minY||y>=only.solidTop||x<only.minX||x>=only.maxX||
+           z<only.minZ||z>=only.maxZ||!sampleVoxel(only,x,y,z,hit))continue;
+      }else{
+        // Multiple grids may meet at a shared face. Keep the original
+        // half-open test followed by the bucket's registration order.
+        let inside=false;
+        for(let s=0;s<nearCount;s++){
+          const st=staticNear[s];
+          if(x>=st.minX&&x<st.maxX&&y>=st.minY&&y<st.solidTop&&z>=st.minZ&&z<st.maxZ){inside=true;break;}
+        }
+        if(!inside||!staticVoxelAt(x,y,z,null,staticBucketAt(x,z),hit))continue;
+      }
       const rx=x-px,ry=y-py,rz=z-pz;
       const vx=v.x+w.y*rz-w.z*ry,vy=v.y+w.z*rx-w.x*rz,vz=v.z+w.x*ry-w.y*rx;
       const depth=escapeFromGrid(hit.body,hit.x,hit.y,hit.z,hit.fx,hit.fy,hit.fz,vx,vy,vz,structures.length>1);

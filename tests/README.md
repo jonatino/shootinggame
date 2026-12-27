@@ -57,10 +57,16 @@ SwiftShader takes about a second per full-world frame or screenshot; set
   Three.js uses a separate random sequence for rendering resources, keeping
   mesh allocations from changing shot spread or fracture seeds.
 
+Use `fixed1000` in place of `fixed120` in either command to measure a 1 ms
+submission budget. This renders 8,000 collapse frames or 10,000 rapid-fire
+frames while still running 960 or 1,200 game ticks respectively. Each sample
+includes a real render, including frames between ticks. The supplied time
+step controls the replay and does not measure the monitor refresh rate.
+
 Both browser profiles include median, p95, p99 and peak simulation time,
 render submission time, combined work (`workMs`) and camera draw calls.
-`overBudget` counts measured samples above `budgetMs` (8.33 ms in `fixed120`,
-16.67 ms otherwise). Rigid bodies step at 60 Hz in both modes. The
+`overBudget` counts measured samples above `budgetMs` (1 ms in `fixed1000`,
+8.33 ms in `fixed120`, 16.67 ms otherwise). Rigid bodies step at 60 Hz. The
 120 Hz replay includes both solve and interpolation frames. The collapse profile
 includes the first blast. Rapid fire excludes a half-second warm-up.
 GPU completion and display pacing can add more time. Use the real-time
@@ -73,11 +79,14 @@ To investigate intermittent stalls, prefix either browser profile with
 Each frame's `frameTrace` in the JSON includes elapsed time and Chromium
 main-thread CPU time in milliseconds from the start of the replay step through
 render submission. Subtract `drawTrace.threadMs` from `frameTrace.threadMs`
-to isolate CPU work before drawing. A large gap between elapsed and CPU
-time indicates time blocked or descheduled. The `gc` and `commandWait` flags
-indicate overlapping GC or WebGL command waits on that thread. `commandWaitMs`
-counts the time spent waiting for command-buffer space or a reply, with
-overlapping events counted once. The thread clock excludes time spent waiting.
+to isolate CPU work before drawing. `offThreadMs` estimates time blocked or
+descheduled. `gcMs` and `commandWaitMs` measure overlapping garbage collection
+and waits for command-buffer space or a reply on that thread. Nested events
+in each category count once. These durations can overlap `offThreadMs`.
+Use `wallStartMs` (Unix milliseconds) to correlate a frame with host logs.
+When a monitored draw, upload or state change takes at least 1 ms, `slowGL`
+identifies the longest such call. A thread can be interrupted inside any
+call, so check both clocks before attributing a stall to WebGL.
 This diagnostic adds overhead. Use untraced runs for performance comparisons.
 
 The guarded `browser-voxel-draws.test.cjs` compares individual and grouped

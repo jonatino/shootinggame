@@ -19,6 +19,7 @@ function createVoxelRuntime({seed,allowSleep=true}={}){
   if(!source.includes(api))throw new Error('Engine API anchor moved; update the test probe.');
   source=source.replace(api,api+`,
     __probe:{
+      createSpritePool,emitSprite,stepSprites,refreshSprites,
       majorityRemainder:b=>{
         reserveFlood(b.activeN);
         const left=findMajority(b);
