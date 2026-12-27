@@ -222,13 +222,15 @@ root.createVoxelDestructionEngine=function createVoxelDestructionEngine(options)
     b.indexCount=used;
     return indices;
   }
-  function computeMassProperties(b){
-    const vs=b.vs,vol=vs*vs*vs,nx=b.nx,nz=b.nz,layer=b.layer;
+  // Keep the lattice scan independent of the body lifecycle. New sections,
+  // static grids and edited slabs can use the same hot numeric loop.
+  const moments={};
+  function accumulateMass(vox,indices,count,nx,ny,nz,vs){
+    const vol=vs*vs*vs,layer=nx*nz;
     let mass=0,cx=0,cy=0,cz=0;
-    let x0=nx,y0=b.ny,z0=nz,x1=0,y1=0,z1=0;
+    let x0=nx,y0=ny,z0=nz,x1=0,y1=0,z1=0;
     let sxx=0,syy=0,szz=0,sxy=0,sxz=0,syz=0,self=0;
-    const vox=b.vox,indices=occupiedCells(b);
-    for(let k=0;k<b.indexCount;k++){
+    for(let k=0;k<count;k++){
       const i=indices[k],p=vox[i];
       const m=kindDensity[palKind[p]]*vol;
       const gx=i%nx,gz=((i/nx)|0)%nz,gy=(i/layer)|0;
@@ -240,9 +242,19 @@ root.createVoxelDestructionEngine=function createVoxelDestructionEngine(options)
       sxx+=m*x*x;syy+=m*y*y;szz+=m*z*z;sxy+=m*x*y;sxz+=m*x*z;syz+=m*y*z;
       self+=m*vs*vs/6;
     }
+    moments.mass=mass;moments.cx=cx;moments.cy=cy;moments.cz=cz;
+    moments.sxx=sxx;moments.syy=syy;moments.szz=szz;moments.sxy=sxy;
+    moments.sxz=sxz;moments.syz=syz;moments.self=self;
+    moments.x0=x0;moments.y0=y0;moments.z0=z0;
+    moments.x1=x1;moments.y1=y1;moments.z1=z1;
+  }
+  function computeMassProperties(b){
+    const indices=occupiedCells(b),vs=b.vs;
+    accumulateMass(b.vox,indices,b.indexCount,b.nx,b.ny,b.nz,vs);
+    const {mass,sxx,syy,szz,sxy,sxz,syz,self,x0,y0,z0,x1,y1,z1}=moments;
     b.mass=mass;
     if(mass<=0){b.invMass=0;b.invI.fill(0);b.massDirty=false;return;}
-    cx/=mass;cy/=mass;cz/=mass;
+    const cx=moments.cx/mass,cy=moments.cy/mass,cz=moments.cz/mass;
     /* Parallel-axis shift of the second moments to the centre of mass. */
     const ixx=syy+szz-mass*(cy*cy+cz*cz)+self;
     const iyy=sxx+szz-mass*(cx*cx+cz*cz)+self;
@@ -311,6 +323,7 @@ root.createVoxelDestructionEngine=function createVoxelDestructionEngine(options)
     if(b.isStatic){
       b.minX=b.origin.x;b.minY=b.origin.y;b.minZ=b.origin.z;
       b.maxX=b.origin.x+b.nx*b.vs;b.maxY=b.origin.y+b.ny*b.vs;b.maxZ=b.origin.z+b.nz*b.vs;
+      b.solidTop=b.maxY;
       return;
     }
     const R=b.R,hx=b.halfX,hy=b.halfY,hz=b.halfZ;
@@ -366,11 +379,12 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   function setBodyFaded(b,faded){
     if(!b||!b.renderChunks||!!b.faded===!!faded)return;
     b.faded=!!faded;
+    if(b.windows)b.windows.visible=!faded;
     for(const entry of b.renderChunks){
       if(!entry)continue;
       const solid=entry.batch?entry.batch.mesh:entry.opaque;
       if(solid)solid.material=faded?fadeMaterial:voxelMaterial;
-      if(entry.glass)entry.glass.visible=!faded;
+      if(entry.glass)entry.glass.visible=!faded&&!b.windows;
     }
   }
   function emptyProxyGeometry(){
@@ -447,6 +461,20 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     attribute.updateRange.count=size;
     attribute.needsUpdate=true;
   }
+  // Every face is an axis-aligned quad. Its first and opposite corners
+  // enclose all four vertices. Bound active quads only, never spare GPU
+  // capacity, without two Vector3 passes over every vertex.
+  function boundQuads(g){
+    const pos=g.attributes.position,p=pos.array;
+    let x0=Infinity,y0=Infinity,z0=Infinity,x1=-Infinity,y1=-Infinity,z1=-Infinity;
+    for(let i=0,end=pos.count*3;i<end;i+=6){
+      const x=p[i],y=p[i+1],z=p[i+2];
+      x0=min(x0,x);x1=max(x1,x);y0=min(y0,y);y1=max(y1,y);z0=min(z0,z);z1=max(z1,z);
+    }
+    const sphere=g.boundingSphere||(g.boundingSphere=new THREE.Sphere());
+    sphere.center.set((x0+x1)/2,(y0+y1)/2,(z0+z1)/2);
+    sphere.radius=Math.hypot(x1-x0,y1-y0,z1-z0)/2;
+  }
   function buildGeometry(glass,mesh){
     const quads=glass?glassQuads:meshQuads;
     if(!quads)return null;
@@ -468,7 +496,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     writeAttribute(normal,glass?glassNorm:meshNorm,quads*4);
     writeAttribute(color,glass?glassCol:meshCol,quads*4);
     writeAttribute(geometry.index,glass?glassIdx:meshIdx,quads*6);
-    geometry.computeBoundingSphere();
+    boundQuads(geometry);
     return geometry;
   }
 
@@ -592,11 +620,13 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       markRenderChunk(b,(cy*b.rcz+cz)*b.rcx+cx);
   }
   const renderQueue=new Set();
-  // The opaque chunks of a settled structure have the same lattice,
-  // material and transform. Draw neighbouring groups together in both
-  // the camera and shadow passes. Keep glass separate for depth sorting.
-  function batchStaticChunks(st){
-    if(!st.activeN||st.renderChunks.length<2)return;
+  // A falling section with a stable surface can use the same spatial
+  // batches as an intact building. Keep changes local and amortize the
+  // repacking across frames, away from the actual impact.
+  const packQueue=new Set();
+  let renderFrame=0;
+  function batchChunks(st,incremental=false){
+    if(!st.activeN||st.renderChunks.length<2)return false;
     for(let y=0;y<st.rcy;y+=2)for(let z=0;z<st.rcz;z+=2)for(let x=0;x<st.rcx;x+=2){
       const parts=[];
       let vertices=0,indices=0;
@@ -610,6 +640,9 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
         }
       if(parts.length<2)continue;
       const g=new THREE.BufferGeometry();
+      // An edited chunk may have been uploaded as an individual mesh.
+      // Release those bindings before replacing its attributes with views.
+      if(incremental)for(const e of parts)e.opaque.geometry.dispose();
       for(const name of ['position','normal','color']){
         const sample=parts[0].opaque.geometry.attributes[name];
         const data=new sample.array.constructor(vertices*3);
@@ -631,7 +664,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
         for(let i=0;i<src.index.count;i++)index[offset++]=base+ii[i];
         base+=src.attributes.position.count;
       }
-      g.setIndex(new THREE.BufferAttribute(index,1));g.computeBoundingSphere();
+      g.setIndex(new THREE.BufferAttribute(index,1));boundQuads(g);
       const mesh=new THREE.Mesh(g,parts[0].opaque.material);
       mesh.castShadow=true;mesh.receiveShadow=true;mesh.raycast=noop;
       mesh.matrixAutoUpdate=false;mesh.updateMatrix();
@@ -640,7 +673,9 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
         st.inner.remove(e.opaque);e.batch=batch;
       }
       st.inner.add(mesh);
+      if(incremental)return true;
     }
+    return false;
   }
   // Restore at most eight original chunks on the first local edit. A
   // complete batch stays together when a support failure releases it.
@@ -665,9 +700,59 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     if(entry.glass){entry.glass.parent&&entry.glass.parent.remove(entry.glass);entry.glass.geometry.dispose();}
     entry.opaque=null;entry.glass=null;
   }
+  // Three r128 sorts transparent meshes by their world origin, then by
+  // object id. All panes on one grid share that origin and render order.
+  // Keep the exact triangle order, including both sides of overlapping
+  // panes, but submit the grid once. Each falling grid sorts independently.
+  const windowEdits=new Set(),panes=[];
+  function prepareDraws(){
+    renderFrame++;
+    for(const b of packQueue){
+      if(b.renderDirty.length||renderFrame-b.lastEdit<12)continue;
+      if(batchChunks(b,true))break;
+      packQueue.delete(b);
+    }
+    for(const b of windowEdits){
+      panes.length=0;
+      for(const entry of b.renderChunks)if(entry&&entry.glass)panes.push(entry.glass);
+      if(panes.length<2){
+        if(b.windows){
+          b.inner.remove(b.windows);b.windows.geometry.dispose();b.windows=null;
+        }
+        if(panes.length)panes[0].visible=!b.faded;
+        continue;
+      }
+      panes.sort((a,c)=>a.id-c.id);
+      glassQuads=0;
+      for(const pane of panes){
+        const g=pane.geometry,attrs=g.attributes,base=glassQuads*4;
+        while((base+attrs.position.count)*3>glassPos.length)growMeshBuffers(true);
+        const n=attrs.position.count*3;
+        glassPos.set(attrs.position.array.subarray(0,n),base*3);
+        glassNorm.set(attrs.normal.array.subarray(0,n),base*3);
+        glassCol.set(attrs.color.array.subarray(0,n),base*3);
+        const index=g.index.array,offset=glassQuads*6;
+        for(let i=0;i<g.index.count;i++)glassIdx[offset+i]=base+index[i];
+        glassQuads+=g.index.count/6;
+        pane.visible=false;
+      }
+      const geometry=buildGeometry(true,b.windows);
+      if(b.windows)b.windows.geometry=geometry;
+      else{
+        const m=b.windows=new THREE.Mesh(geometry,glassMaterial);
+        m.receiveShadow=true;m.raycast=noop;m.renderOrder=2;
+        m.matrixAutoUpdate=false;m.updateMatrix();b.inner.add(m);
+      }
+      b.windows.visible=!b.faded;
+    }
+    panes.length=0;windowEdits.clear();
+  }
   let remeshCount=0;
   function rebuildRenderChunk(b,ci){
     b.renderDirtyFlags[ci]=0;
+    if(!b.isStatic&&b.renderChunks.length>1){
+      b.lastEdit=renderFrame;packQueue.add(b);
+    }
     const cx=ci%b.rcx,cz=((ci/b.rcx)|0)%b.rcz,cy=(ci/(b.rcx*b.rcz))|0;
     if(b.activeN)meshRenderChunk(b,cx,cy,cz);
     else meshQuads=glassQuads=0;
@@ -687,6 +772,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     }else if(entry.opaque){
       b.inner.remove(entry.opaque);entry.opaque.geometry.dispose();entry.opaque=null;
     }
+    if(glass||entry.glass)windowEdits.add(b);
     if(glass){
       if(entry.glass)entry.glass.geometry=glass;
       else{
@@ -744,6 +830,8 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   function disposeBodyVisual(b){
     if(!b.mesh)return;
     renderQueue.delete(b);
+    windowEdits.delete(b);packQueue.delete(b);
+    if(b.windows)b.windows.geometry.dispose();
     for(const entry of b.renderChunks)disposeChunkMeshes(entry);
     scene.remove(b.mesh);
     b.mesh.geometry.dispose();
@@ -858,7 +946,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     if(!bucket)return false;
     for(let n=0;n<bucket.length;n++){
       const st=bucket[n];
-      if(st===ignore||!st.activeN)continue;
+      if(st===ignore||!st.activeN||y>st.solidTop||y<st.minY)continue;
       const vs=st.vs,o=st.origin;
       const fx=(x-o.x)/vs,fy=(y-o.y)/vs,fz=(z-o.z)/vs;
       if(fx<0||fy<0||fz<0||fx>=st.nx||fy>=st.ny||fz>=st.nz)continue;
@@ -958,7 +1046,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     if(!list)return false;
     for(let k=0;k<list.length;k++){
       const st=list[k];
-      if(!st.activeN||min(y0,y1)>st.maxY||max(y0,y1)<st.minY||
+      if(!st.activeN||min(y0,y1)>st.solidTop||max(y0,y1)<st.minY||
          min(x0,x1)>st.maxX||max(x0,x1)<st.minX||min(z0,z1)>st.maxZ||max(z0,z1)<st.minZ)continue;
       const vs=st.vs,o=st.origin;
       let gx=(x0-o.x)/vs,gy=(y0-o.y)/vs,gz=(z0-o.z)/vs;
@@ -1205,7 +1293,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   }
   /* Another structure resting on removed voxels (a tier, a crate on a slab)
      re-validates the bottom-layer cells that stood on them. */
-  function checkDependentStructures(st,removed){
+  function checkDependentStructures(st,removed,connectedBounds){
     if(!removed.length||structures.length<2)return;
     const vs=st.vs,o=st.origin;
     // Look only at potential bearing planes. A tower has tens of thousands
@@ -1220,6 +1308,13 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       if(removed.length>other.layer){
         // Recheck the whole base once for bulk releases, including props
         // with a finer voxel pitch than their supporting slab.
+        // A flood-filled island crosses every course between its extrema.
+        if(connectedBounds){
+          if(y>=connectedBounds.minY&&y<=connectedBounds.maxY){
+            other.pendingSeeds=bottomSeeds(other);dependentQueue.add(other);
+          }
+          continue;
+        }
         for(let k=0;k<removed.length;k++){
           const i=removed[k];if(i<first||i>=last)continue;
           other.pendingSeeds=bottomSeeds(other);
@@ -1341,7 +1436,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       if(z>0)visitSeed(r-nx);if(z<nz-1)visitSeed(r+nx);
       if(y>0)visitSeed(r-layer);if(y<ny-1)visitSeed(r+layer);
     }
-    for(const island of islands)releaseIsland(st,island,context);
+    for(const island of islands)releaseIsland(st,island,context,true);
     // A dependent may release outside processEdits. Its old colliders must
     // disappear before the character or a vehicle queries the next tick.
     if(islands.length){
@@ -1350,14 +1445,61 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       else if(st.integrity)queueIntegrity(st,0.08);
     }
   }
+  // In a connected grid every remaining component must touch the cut.
+  // For a local impact, prove all those neighbours still meet by searching
+  // out from one of them. If the proof gets expensive or the body was not
+  // known to be connected, use the full ordered split below.
+  const adjacent=new Int32Array(6);
+  function adjacentCells(i,nx,nz,layer,count){
+    const x=i%nx,z=((i/nx)|0)%nz;
+    let n=0;
+    if(x>0)adjacent[n++]=i-1;
+    if(x+1<nx)adjacent[n++]=i+1;
+    if(z>0)adjacent[n++]=i-nx;
+    if(z+1<nz)adjacent[n++]=i+nx;
+    if(i>=layer)adjacent[n++]=i-layer;
+    if(i+layer<count)adjacent[n++]=i+layer;
+    return n;
+  }
+  function cutStillConnected(b,removed){
+    const {vox,mark,nx,nz,layer}=b,tag=nextMarkEpoch(),target=tag+1;
+    let left=0,first=0;
+    for(const i of removed){
+      const count=adjacentCells(i,nx,nz,layer,vox.length);
+      for(let n=0;n<count;n++){
+        const j=adjacent[n];
+        if(!vox[j]||mark[j]===target)continue;
+        mark[j]=target;first=j;left++;
+      }
+    }
+    if(left<=1)return true;
+    let head=0,tail=1;
+    splitStack[0]=first;mark[first]=tag;left--;
+    const limit=min(2048,b.activeN>>3);
+    while(head<tail&&head<limit){
+      const count=adjacentCells(splitStack[head++],nx,nz,layer,vox.length);
+      for(let n=0;n<count;n++){
+        const j=adjacent[n];
+        if(!vox[j]||mark[j]===tag)continue;
+        if(mark[j]===target&&--left===0)return true;
+        mark[j]=tag;splitStack[tail++]=j;
+      }
+    }
+    return false;
+  }
   /* Dynamic bodies split into their connected components; the largest keeps
      the body identity, the rest become new bodies with the same motion. */
   function splitDynamicBody(b,removed,context){
     ensureMark(b);
     const vox=b.vox,nx=b.nx,ny=b.ny,nz=b.nz,layer=b.layer,mark=b.mark;
+    reserveFlood(b.activeN);
+    if(b.activeN>=1024&&removed.length<=96&&b.connectedCells===b.activeN+removed.length&&
+       cutStillConnected(b,removed)){
+      b.connectedCells=b.activeN;
+      return;
+    }
     const components=[];
     const base=nextMarkEpoch();
-    reserveFlood(b.activeN);
     let used=0;
     const flood=seed=>{
       if(!vox[seed]||mark[seed]===base)return;
@@ -1370,7 +1512,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       if(x>0)flood(r-1);if(x<nx-1)flood(r+1);
       if(z>0)flood(r-nx);if(z<nz-1)flood(r+nx);
       if(y>0)flood(r-layer);if(y<ny-1)flood(r+layer);
-      if(components.length===1&&components[0].length===b.activeN)return;
+      if(used===b.activeN&&components.length===1){b.connectedCells=used;return;}
     }
     if(components.length<=1&&(!components.length||components[0].length===b.activeN))return;
     components.sort((a,c)=>c.length-a.length);
@@ -1380,8 +1522,9 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     if(total<b.activeN)keep=-1;
     for(let k=0;k<components.length;k++){
       if(k===keep)continue;
-      releaseIsland(b,components[k],context);
+      releaseIsland(b,components[k],context,true);
     }
+    if(keep===0)b.connectedCells=b.activeN;
   }
   let splitStack=new Int32Array(4096),componentCells=new Int32Array(4096);
 
@@ -1438,7 +1581,10 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       if(entry.batch){
         if(entry.batch.moved++===0)movedBatches.push(entry.batch);
       }else if(entry.opaque){entry.opaque.material=voxelMaterial;b.inner.add(entry.opaque);}
-      if(entry.glass){entry.glass.visible=true;b.inner.add(entry.glass);}
+      if(entry.glass){
+        windowEdits.add(src);windowEdits.add(b);
+        entry.glass.visible=true;b.inner.add(entry.glass);
+      }
     }
     for(const batch of movedBatches){
       if(batch.moved!==batch.parts.length)unpackBatch(batch);
@@ -1471,6 +1617,10 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     for(let ci=0;ci<st.renderChunks.length;ci++)markRenderChunk(st,ci);
   }
 
+  function remainingEnd(vox,end){
+    while(end&&!vox[end-1])end--;
+    return end;
+  }
   function removeLargeSection(st,cells,x0,y0,z0,x1,y1,z1){
     // A tower leaving only its foundations is cheaper to account for
     // from the remaining material. Preserve designed strengths and timers.
@@ -1484,9 +1634,11 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     topologyRevision=(topologyRevision+cells.length)>>>0||1;
     // Intact foundations often occupy just one or two rows. The grid
     // never grows, so subsequent scans can skip all the empty floors.
-    let end=st.occupiedEnd;
-    while(end&&!vox[end-1])end--;
+    const end=remainingEnd(vox,st.occupiedEnd);
     st.occupiedEnd=end;
+    // Only narrow exact solid tests. Blast pressure, support discovery
+    // and wake propagation still need the original volume, including air.
+    st.solidTop=min(st.maxY,st.origin.y+Math.ceil(end/st.layer)*st.vs+1e-7);
     if(st.integrity)sumIntegrity(st);
     const c=COLLISION_CHUNK;
     for(let y=floor(y0/c);y<=floor(y1/c);y++)for(let z=floor(z0/c);z<=floor(z1/c);z++)
@@ -1499,13 +1651,15 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   }
   function islandBounds(src,cells){
     const {nx,nz,layer}=src;
-    let minX=Infinity,minY=Infinity,minZ=Infinity,maxX=-1,maxY=-1,maxZ=-1;
+    let minX=Infinity,minI=Infinity,minZ=Infinity,maxX=-1,maxI=-1,maxZ=-1;
     for(let k=0;k<cells.length;k++){
       const i=cells[k];
-      const x=i%nx,z=((i/nx)|0)%nz,y=(i/layer)|0;
-      if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;if(z<minZ)minZ=z;if(z>maxZ)maxZ=z;
+      if(i<minI)minI=i;if(i>maxI)maxI=i;
+      if(minX===0&&minZ===0&&maxX===nx-1&&maxZ===nz-1)continue;
+      const x=i%nx,z=((i/nx)|0)%nz;
+      if(x<minX)minX=x;if(x>maxX)maxX=x;if(z<minZ)minZ=z;if(z>maxZ)maxZ=z;
     }
-    return {minX,minY,minZ,maxX,maxY,maxZ};
+    return {minX,minY:(minI/layer)|0,minZ,maxX,maxY:(maxI/layer)|0,maxZ};
   }
   function copyIsland(src,b,cells,minX,minY,minZ,whole){
     const {nx,nz,layer}=src,bx=b.nx,bz=b.nz,hasTint=!!src.tint,hasDmg=!!src.dmg;
@@ -1513,6 +1667,16 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       b.vox.set(src.vox);
       if(hasTint)b.tint.set(src.tint);
       if(hasDmg)b.dmg.set(src.dmg);
+    }else if(nx===bx&&nz===bz){
+      // A complete storey keeps the same strides even when a footing
+      // or another island remains in the source.
+      const offset=minY*layer;
+      for(let k=0;k<cells.length;k++){
+        const i=cells[k],j=i-offset;
+        b.vox[j]=src.vox[i];
+        if(hasTint)b.tint[j]=src.tint[i];
+        if(hasDmg)b.dmg[j]=src.dmg[i];
+      }
     }else for(let k=0;k<cells.length;k++){
       const i=cells[k];
       const x=i%nx-minX,z=((i/nx)|0)%nz-minZ,y=((i/layer)|0)-minY;
@@ -1524,12 +1688,13 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   }
   /* Copy an island of voxels out of a body into a new dynamic body. Every
      voxel keeps its world pose; velocity is the parent's rigid motion. */
-  function releaseIsland(src,cells,context){
+  function releaseIsland(src,cells,context,connected=false){
     const count=cells.length;
     if(!count)return null;
     const {nx,nz,layer}=src;
     const whole=src.isStatic&&count===src.activeN;
-    if(src.isStatic)checkDependentStructures(src,cells);
+    const bounds=src.isStatic&&connected?islandBounds(src,cells):null;
+    if(src.isStatic)checkDependentStructures(src,cells,bounds);
     if(count<=TINY_BODY_VOXELS||(dynamicBodies.length>=MAX_BODIES&&count<=24)){
       if(src.isStatic)wakeRemovedVoxels(src,cells);
       for(const i of cells){
@@ -1542,7 +1707,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       if(whole)emptyStaticGrid(src);
       return null;
     }
-    const {minX,minY,minZ,maxX,maxY,maxZ}=islandBounds(src,cells);
+    const {minX,minY,minZ,maxX,maxY,maxZ}=bounds||islandBounds(src,cells);
     if(src.isStatic)wakeRemovedBounds(src,minX,minY,minZ,maxX,maxY,maxZ);
     const bx=maxX-minX+1,by=maxY-minY+1,bz=maxZ-minZ+1;
     const b=createBody(bx,by,bz,src.vs,false);
@@ -1557,6 +1722,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     if(hasDmg)b.dmg=new Uint8Array(b.count);
     copyIsland(src,b,cells,minX,minY,minZ,whole);
     b.activeN=count;
+    if(connected)b.connectedCells=count;
     // Burning timber keeps its burn age and spread timers as it falls.
     if(src.fireCount)for(const fire of fires){
       if(fire.body!==src)continue;
@@ -1948,7 +2114,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   const dsize=new Float32Array(MAX_DEBRIS),dlife=new Float32Array(MAX_DEBRIS),dage=new Float32Array(MAX_DEBRIS);
   const dstate=new Uint8Array(MAX_DEBRIS),dbounce=new Uint8Array(MAX_DEBRIS),dfresh=new Uint8Array(MAX_DEBRIS);
   let debrisCount=0,debrisCursor=0,debrisDirty=true,debrisColorDirty=false;
-  let restingChips=0;
+  let restingChips=0,debrisStepped=false;
   function allocDebris(){
     if(debrisCount<MAX_DEBRIS)return debrisCount++;
     // During a large blast the entire pool can be airborne. Avoid a
@@ -1998,6 +2164,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     return staticVoxelAt(x,y,z,null);
   }
   function stepDebris(dt){
+    debrisStepped=true;
     const drag=exp(-0.25*dt);
     let active=0;
     for(let k=0;k<debrisCount;k++){
@@ -2074,6 +2241,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   function refreshDebrisInstances(){
     if(!debrisDirty)return;
     debrisDirty=false;
+    const stepped=debrisStepped;debrisStepped=false;
     const M=debrisMesh.instanceMatrix.array;
     const C=debrisMesh.instanceColor?debrisMesh.instanceColor.array:null;
     let n=0;
@@ -2084,7 +2252,9 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
         M.copyWithin(n*16,k*16,k*16+16);
         if(C){C.copyWithin(n*3,k*3,k*3+3);debrisColorDirty=true;}
       }
-      if(s===1||dfresh[n]||dage[n]>dlife[n]){composeDebrisMatrix(n,M,n*16);dfresh[n]=0;}
+      // Between rigid steps a shot can add chips without moving any of
+      // the other 4,499. Only their new slots need trigonometry.
+      if(dfresh[n]||(stepped&&(s===1||dage[n]>dlife[n]))){composeDebrisMatrix(n,M,n*16);dfresh[n]=0;}
       n++;
     }
     debrisCount=n;
@@ -2997,9 +3167,10 @@ void main(){
       used=collectConnected(b,seed,epoch,start,false);
       components.push(componentCells.subarray(start,used));
     }
-    if(components.length<2)return;
+    if(components.length<2){b.connectedCells=b.activeN;return;}
     components.sort((a,c)=>c.length-a.length);
-    for(let k=1;k<components.length;k++)releaseIsland(b,components[k],ctx);
+    for(let k=1;k<components.length;k++)releaseIsland(b,components[k],ctx,true);
+    b.connectedCells=b.activeN;
     if(!b.removed&&b.massDirty)prepareDynamicAfterEdit(b);
   }
 
@@ -3020,8 +3191,8 @@ void main(){
     }
     return nearest;
   }
-  function labelFractures(b,pieces){
-    const {vs,nx,nz,layer,occupied,indexCount}=b,seeds=fractureSeeds;
+  function labelFractures(b,occupied,indexCount,pieces){
+    const {vs,nx,nz,layer}=b,seeds=fractureSeeds;
     for(let j=0;j<indexCount;j++){
       const i=occupied[j],x=(i%nx+0.5)*vs,y=((i/layer|0)+0.5)*vs,z=(((i/nx)|0)%nz+0.5)*vs;
       let bestK=0,bestD=Infinity;
@@ -3048,7 +3219,7 @@ void main(){
       fractureSeeds[k*3+2]=(((i/nx)|0)%nz+0.5)*vs;
     }
     fractureOffsets.fill(0);
-    labelFractures(b,pieces);
+    labelFractures(b,occupied,indexCount,pieces);
     const groups=[];
     let offset=0;
     for(let k=0;k<pieces;k++){
@@ -3111,17 +3282,11 @@ void main(){
   const CRUSH_WORK=0.3,RUBBLE_PER_CRUSH=5;
   const crushRubble=[],crushWork=new Float64Array(KIND_PROPS.length);
   let crushDepth=new Float64Array(4096);
-  function crushBody(b,im,nx,ny,nz,share){
-    const vs=b.vs,energy=im.energy*share;
-    const fill=b.activeN*vs*vs*vs/(8*b.halfX*b.halfY*b.halfZ);
-    const resistance=CRUSH_WORK*(1+8*fill*fill);
-    const limit=min(4500,b.activeN-8);
-    if(limit<40)return 0;
-    const R=b.R;
-    const lnx=R[0]*nx+R[3]*ny+R[6]*nz,lny=R[1]*nx+R[4]*ny+R[7]*nz,lnz=R[2]*nx+R[5]*ny+R[8]*nz;
-    const vox=b.vox,bnx=b.nx,bnz=b.nz,layer=b.layer;
+  let crushMin=0;
+  function projectLayers(b,indices,count,lnx,lny,lnz){
+    const {nx:bnx,nz:bnz,vox,layer,vs}=b;
     let lo=Infinity,hi=-Infinity;
-    const indices=b.occupied,count=b.indexCount;
+
     if(crushDepth.length<vox.length)crushDepth=new Float64Array(vox.length);
     for(let k=0;k<count;k++){
       const i=indices[k];
@@ -3140,6 +3305,20 @@ void main(){
       crushHist[layer]++;
       crushCost[layer]+=crushWork[palKind[p]];
     }
+    crushMin=lo;
+    return bins;
+  }
+  function crushBody(b,im,nx,ny,nz,share){
+    const vs=b.vs,energy=im.energy*share;
+    const fill=b.activeN*vs*vs*vs/(8*b.halfX*b.halfY*b.halfZ);
+    const resistance=CRUSH_WORK*(1+8*fill*fill);
+    const limit=min(4500,b.activeN-8);
+    if(limit<40)return 0;
+    const R=b.R;
+    const lnx=R[0]*nx+R[3]*ny+R[6]*nz,lny=R[1]*nx+R[4]*ny+R[7]*nz,lnz=R[2]*nx+R[5]*ny+R[8]*nz;
+    const vox=b.vox,bnx=b.nx,bnz=b.nz,layer=b.layer;
+    const indices=b.occupied,count=b.indexCount;
+    const bins=projectLayers(b,indices,count,lnx,lny,lnz),lo=crushMin;
     // Shearing a slab off sparse columns costs less than crushing the
     // same slab backed by solid material. Charge for the bearing fraction
     // of each layer, with a floor for breaking up unsupported spans.
@@ -3411,8 +3590,27 @@ void main(){
       const x=P[k],y=P[k+1],z=P[k+2];
       W[k]=px+R[0]*x+R[1]*y+R[2]*z;W[k+1]=py+R[3]*x+R[4]*y+R[5]*z;W[k+2]=pz+R[6]*x+R[7]*y+R[8]*z;
     }
-    b.worldStamp=b.transformStamp;
+    b.worldStamp=b.transformStamp;b.pointQueries=0;
     return W;
+  }
+  // Corner samples are in lattice order within each feature class.
+  // Small neighbouring fragments only touch a few runs of a large slab.
+  // Bound the actual Float32 samples in world space, so a rejected run
+  // cannot change the contact set or its order. Share across all pairs.
+  const POINT_RUN=16;
+  function pointRuns(b,W,n){
+    const count=Math.ceil(n/POINT_RUN)*6;
+    let runs=b.pointRuns;
+    if(!runs||runs.length<count)runs=b.pointRuns=new Float32Array(count);
+    for(let i=0,o=0;i<n*3;i+=POINT_RUN*3,o+=6){
+      let x0=W[i],x1=x0,y0=W[i+1],y1=y0,z0=W[i+2],z1=z0;
+      const end=min(n*3,i+POINT_RUN*3);
+      for(let j=i+3;j<end;j+=3){
+        const x=W[j],y=W[j+1],z=W[j+2];
+        x0=min(x0,x);x1=max(x1,x);y0=min(y0,y);y1=max(y1,y);z0=min(z0,z);z1=max(z1,z);
+      }
+      runs[o]=x0;runs[o+1]=x1;runs[o+2]=y0;runs[o+3]=y1;runs[o+4]=z0;runs[o+5]=z1;
+    }
   }
 
   /* ---------------------------------------------------------------------
@@ -3561,7 +3759,10 @@ void main(){
     const v=a.vel,w=a.angVel,px=a.pos.x,py=a.pos.y,pz=a.pos.z;
     const nearGround=a.minY<groundY+0.02;
     staticBodiesOverlapping(a.minX-0.02,a.minY-0.02,a.minZ-0.02,a.maxX+0.02,a.maxY+0.02,a.maxZ+0.02,staticNear);
-    const hasStatic=staticNear.length>0;
+    let nearCount=0;
+    for(const st of staticNear)if(a.minY-0.02<=st.solidTop)staticNear[nearCount++]=st;
+    staticNear.length=nearCount;
+    const hasStatic=nearCount>0;
     if(!nearGround&&!hasStatic)return;
     const W=bodyWorldPoints(a),n=a.pointCount;
     rawCount=0;
@@ -3578,7 +3779,7 @@ void main(){
       let inside=false;
       for(let s=0;s<staticNear.length;s++){
         const st=staticNear[s];
-        if(x>=st.minX&&x<st.maxX&&y>=st.minY&&y<st.maxY&&z>=st.minZ&&z<st.maxZ){inside=true;break;}
+        if(x>=st.minX&&x<st.maxX&&y>=st.minY&&y<st.solidTop&&z>=st.minZ&&z<st.maxZ){inside=true;break;}
       }
       if(!inside)continue;
       const rx=x-px,ry=y-py,rz=z-pz;
@@ -3692,12 +3893,24 @@ void main(){
      is the contact's body A. */
   function pointsIntoBody(P,G,sign,A){
     const W=bodyWorldPoints(P),n=P.pointCount;
+    // A single pair costs less to test directly than to build bounds.
+    let runs=null;
+    if(n>=96){
+      P.pointQueries++;
+      if(P.pointQueries===2)pointRuns(P,W,n);
+      if(P.pointQueries>=2)runs=P.pointRuns;
+    }
     const R=G.R,gx=G.pos.x,gy=G.pos.y,gz=G.pos.z,com=G.com,vs=G.vs;
     const vP=P.vel,wP=P.angVel,vG=G.vel,wG=G.angVel;
     const pS=P.sleeping,gS=G.sleeping;
     const minX=G.minX,maxX=G.maxX,minY=G.minY,maxY=G.maxY,minZ=G.minZ,maxZ=G.maxZ;
     let found=0;
     for(let k=0;k<n;k++){
+      if(runs&&k%POINT_RUN===0){
+        const o=k/POINT_RUN*6;
+        if(runs[o]>maxX||runs[o+1]<minX||runs[o+2]>maxY||runs[o+3]<minY||
+           runs[o+4]>maxZ||runs[o+5]<minZ){k+=POINT_RUN-1;continue;}
+      }
       const x=W[k*3],y=W[k*3+1],z=W[k*3+2];
       if(x<minX||x>maxX||y<minY||y>maxY||z<minZ||z>maxZ)continue;
       const dx=x-gx,dy=y-gy,dz=z-gz;
@@ -4517,7 +4730,13 @@ void main(){
     if(!deferVisuals)syncVisuals();
     flushDestroyed();
   }
-  function syncVisuals(){
+  let visualPhysicsStamp=-1;
+  function syncVisuals(frameStart){
+    // At 120 Hz, interpolation frames have no rigid solve. Prepare the
+    // exact next contact samples there, when there is time. Any further
+    // damage invalidates them and physicsStep still builds missing sets.
+    const betweenSteps=visualPhysicsStamp===physicsStamp&&physicsAccumulator>0;
+    visualPhysicsStamp=physicsStamp;
     const alpha=clamp(physicsAccumulator/PHYSICS_STEP,0,1);
     for(const b of dynamicBodies){
       if(b.removed)continue;
@@ -4532,6 +4751,15 @@ void main(){
       ud.sleeping=b.sleeping;
     }
     flushRenderQueue(32,3);
+    if(betweenSteps&&frameStart!==undefined){
+      // Leave room in the 8.33 ms presentation interval for both draws.
+      const deadline=frameStart+4;
+      for(const b of dynamicBodies){
+        if(b.removed||b.massDirty||!b.pointsDirty)continue;
+        if(clockNow()>=deadline)break;
+        buildBodyPoints(b);
+      }
+    }
     refreshDebrisInstances();
     refreshSprites(smokePool);refreshSprites(glowPool);
   }
@@ -4547,6 +4775,24 @@ void main(){
       detonations:detonations.length};
   }
   function materialIndex(kind,color){return paletteFromColor(kindFromName(kind),color);}
+  // Compile the large-grid numerical loops while the level loads. Use the
+  // real grid read-only and scratch marks only. In particular, do not draw
+  // random fracture seeds, create bodies, or run an extra simulation tick.
+  function primeImpactKernels(st){
+    const indices=occupiedCells(st),n=st.indexCount;
+    ensureMark(st);
+    collectConnected(st,indices[0],nextMarkEpoch(),0,true);
+    collectConnected(st,indices[0],nextMarkEpoch(),0,false);
+    projectLayers(st,indices,n,0,1,0);
+    for(let k=0;k<4;k++){
+      const i=indices[(k*n/4)|0];
+      fractureSeeds[k*3]=(i%st.nx+0.5)*st.vs;
+      fractureSeeds[k*3+1]=((i/st.layer|0)+0.5)*st.vs;
+      fractureSeeds[k*3+2]=(((i/st.nx)|0)%st.nz+0.5)*st.vs;
+    }
+    labelFractures(st,indices,n,4);
+    fractureOffsets.fill(0);
+  }
   /* After authoring: let props released as bodies (furniture, barrels)
      come to rest, then size every undamaged structure's bonds for the
      furniture and props it now carries. */
@@ -4564,16 +4810,18 @@ void main(){
     flushRenderQueue(Infinity,Infinity);
     // Reserve one reusable workspace for the largest possible release
     // during world cooking. Later procedural additions grow it on demand.
-    let cells=0,height=0,corners=0,volume=0;
+    let cells=0,height=0,corners=0,volume=0,largest=null;
     for(const st of structures){
       if(!st.activeN)continue;
-      batchStaticChunks(st);
-      cells=max(cells,st.activeN);height=max(height,st.ny);
+      batchChunks(st);
+      if(st.activeN>cells){cells=st.activeN;largest=st;}
+      height=max(height,st.ny);
       corners=max(corners,(st.nx+1)*(st.ny+1)*(st.nz+1));
       volume=max(volume,st.count);
     }
     reserveSearch(cells,height);reserveFlood(cells);reserveFracture(cells);reserveCorners(corners);
     if(volume>crushDepth.length)crushDepth=new Float64Array(volume);
+    if(cells>=8192)primeImpactKernels(largest);
     syncVisuals();
   }
   /* Body-local attachment helpers (used by planted charges). Static bodies
@@ -4614,7 +4862,7 @@ void main(){
     bodyForMesh,emitSmoke,emitDust,emitFlame,emitSpark,solidAt:staticSolidAt,
     wakeRegion,fires,applyImpulseAt,setBodyFaded,flashLight,addScorch,
     toBodyLocal,fromBodyLocal,toBodyLocalDirection,fromBodyLocalDirection,isBodyAlive,solidNearLocal,
-    fractureBody,settleWorld,
+    fractureBody,settleWorld,prepareDraws,
     get physicsStep(){return PHYSICS_STEP;}
   };
 };

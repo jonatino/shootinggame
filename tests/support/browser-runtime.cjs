@@ -128,4 +128,12 @@ async function openGamePage({seed,voxelSourcePath,gameLoopSourcePath,scriptSourc
   }
 }
 
-module.exports = {findBrowserExecutable, openGamePage};
+// Only fixed-rate profiles disable catch-up shedding. Fail loudly if the
+// production loop changes, including when profiling a saved revision.
+function fixedReplayLoop(source) {
+  const patched=source.replace(/const simulationDeadline=[^;]+;/, 'const simulationDeadline=Infinity;');
+  if(patched===source)throw new Error('Could not locate the simulation deadline for fixed replay');
+  return patched;
+}
+
+module.exports = {findBrowserExecutable, openGamePage, fixedReplayLoop};

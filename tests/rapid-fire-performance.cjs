@@ -3,11 +3,12 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const assert=require('node:assert/strict');
-const {openGamePage}=require('./support/browser-runtime.cjs');
+const {openGamePage,fixedReplayLoop}=require('./support/browser-runtime.cjs');
 
 (async()=>{
   const label=process.argv[2]||'current',source=process.argv[3],mode=process.argv[4]||'fire';
-  const fixed=process.argv[5]==='fixed';
+  const hz=process.argv[5]==='fixed120'?120:60;
+  const fixed=hz===120||process.argv[5]==='fixed';
   assert.match(label,/^[a-zA-Z0-9_-]+$/);
   assert.ok(['fire','look'].includes(mode));
   const scriptSourceRoot=source&&source!=='-'?source:undefined;
@@ -18,7 +19,7 @@ const {openGamePage}=require('./support/browser-runtime.cjs');
     // This override exists only in the guarded profiler page.
     const loop=fs.readFileSync(path.join(scriptSourceRoot||'.','js/game-loop.js'),'utf8');
     gameLoopSourcePath=path.resolve(`test-results/rapid-${label}-loop.js`);
-    fs.writeFileSync(gameLoopSourcePath,loop.replace('performance.now()+SIMULATION_CPU_BUDGET_MS','Infinity'));
+    fs.writeFileSync(gameLoopSourcePath,fixedReplayLoop(loop));
   }
   const runtime=await openGamePage({seed:1120,scriptSourceRoot,gameLoopSourcePath,fixedPose:fixed});
   try{
@@ -61,9 +62,9 @@ const {openGamePage}=require('./support/browser-runtime.cjs');
     },mode);
     const cdp=await runtime.context.newCDPSession(page);
     await cdp.send('Profiler.enable');await cdp.send('Profiler.start');
-    if(fixed)for(let batch=0;batch<20;batch++)await page.evaluate(()=>{
-      for(let i=0;i<30;i++)__rapidPerf.step(1/60,__rapidPerf.frames.length/60);
-    });
+    if(fixed)for(let batch=0;batch<10*hz/30;batch++)await page.evaluate(rate=>{
+      for(let i=0;i<30;i++)__rapidPerf.step(1/rate,__rapidPerf.frames.length/rate);
+    },hz);
     else await page.evaluate(()=>new Promise(resolve=>{
       let first,last;
       function frame(now){
@@ -83,7 +84,7 @@ const {openGamePage}=require('./support/browser-runtime.cjs');
         p99:samples[Math.floor(samples.length*0.99)],max:samples.at(-1)};};
     result.summary={frameMs:summarize('frameMs'),cpu:summarize('cpu'),render:summarize('render'),
       workMs:summarize('workMs'),drawCalls:summarize('drawCalls'),
-      overBudget:measured.filter(f=>f.workMs>1000/60).length,samples:measured.length};
+      overBudget:measured.filter(f=>f.workMs>1000/hz).length,budgetMs:1000/hz,samples:measured.length};
     result.mode=mode;result.fixed=fixed;result.errors=runtime.errors;
     if(fixed)delete result.summary.frameMs; // Supplied dt is not a measured frame interval.
     fs.mkdirSync('test-results',{recursive:true});

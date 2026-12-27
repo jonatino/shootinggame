@@ -196,3 +196,22 @@ test('rapid fire retains every live impact and muzzle particle in two instanced 
   })()`);
   assert.deepEqual(result,{counts:[60,120],matched:true,expired:[0,0,0,180],live:260,upload:1040});
 });
+
+test('voxel culling keeps offscreen casters whose shadows reach the camera and restores other meshes',()=>{
+  const runtime=createRuntime({gameplay:true,seed:919});
+  const result=runtime.json(`(()=>{
+    camera.position.set(0,2,0);camera.lookAt(0,2,-10);camera.updateMatrixWorld(true);
+    function block(p){
+      return voxelPhysics.registerBuilding({x:p.x,y:p.y,z:p.z,width:1,height:1,depth:1,
+        voxelSize:0.25,shape:'solid',anchorBase:true,simulateLoads:false}).inner.children[0];
+    }
+    const shadow=block(V(0,2,-10).addScaledVector(sun.position.clone().normalize(),65));
+    const behind=block(V(0,2,110));
+    renderer.shadowMap.enabled=true;
+    scene.onBeforeRender(renderer,scene,camera);
+    const during=[shadow.visible,behind.visible];
+    scene.onAfterRender();
+    return {during,after:[shadow.visible,behind.visible]};
+  })()`);
+  assert.deepEqual(result,{during:[true,false],after:[true,true]});
+});

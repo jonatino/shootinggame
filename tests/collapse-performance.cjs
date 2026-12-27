@@ -5,13 +5,13 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const assert=require('node:assert/strict');
-const {openGamePage}=require('./support/browser-runtime.cjs');
+const {openGamePage,fixedReplayLoop}=require('./support/browser-runtime.cjs');
 
 (async()=>{
   const label=process.argv[2]||'current',source=process.argv[3],scenario=process.argv[4]||'chain';
-  const realtime=process.argv[5]==='realtime';
+  const realtime=process.argv[5]==='realtime',hz=process.argv[5]==='fixed120'?120:60;
   assert.match(label,/^[a-zA-Z0-9_-]+$/,'use a filename-safe benchmark label');
-  assert.ok(['house','chain'].includes(scenario),'scenario must be house or chain');
+  assert.ok(['house','chain','tower'].includes(scenario),'scenario must be house, chain or tower');
   fs.mkdirSync('test-results',{recursive:true});
   /* The engine reports its own solver counters through stats(); copy the
      chosen source so a saved engine can be compared against the current one. */
@@ -22,22 +22,25 @@ const {openGamePage}=require('./support/browser-runtime.cjs');
   let loopSource=fs.readFileSync(process.argv[6]||'js/game-loop.js','utf8');
   // Fixed-rate CPU profiling measures identical simulated work per sample;
   // real-time mode exercises the production wall-clock catch-up budget too.
-  if(!realtime)loopSource=loopSource.replace('performance.now()+SIMULATION_CPU_BUDGET_MS','Infinity');
+  if(!realtime)loopSource=fixedReplayLoop(loopSource);
   fs.writeFileSync(loopPath,loopSource);
-  const runtime=await openGamePage({seed:950,voxelSourcePath:instrumentedPath,gameLoopSourcePath:loopPath});
+  const runtime=await openGamePage({seed:scenario==='tower'?804:950,voxelSourcePath:instrumentedPath,gameLoopSourcePath:loopPath});
   try{
     const page=runtime.page;
     await page.setViewportSize({width:1280,height:720});
     await page.evaluate(scenario=>{
       __browserGameTest.pause();
-      __browserGameTest.placePlayer({x:-13,y:0,z:13});
+      const tower=scenario==='tower';
+      __browserGameTest.placePlayer(tower?{x:48,y:0,z:48}:{x:-13,y:0,z:13});
       updateGuy(0);camera.position.set(-8,5,16);camera.lookAt(-13,3,-6);
       for(const id of ['start','load'])document.getElementById(id).style.display='none';
-      const st=houseA.voxelStructure,footings=[];
+      const st=tower?voxelPhysics.structures.filter(b=>b.ny*b.sy>30)
+        .sort((a,b)=>b.activeN-a.activeN)[0]:houseA.voxelStructure,footings=[];
+      const cx=st.origin.x+st.nx*st.sx/2,cz=st.origin.z+st.nz*st.sz/2;
       for(let i=0;i<st.count;i++){
         if(!st.alive[i])continue;
         const y=Math.floor(i/(st.nx*st.nz));
-        if(y!==2)continue;
+        if(y!==(tower?1:2))continue;
         const x=i%st.nx,z=Math.floor(i/st.nx)%st.nz;
         footings.push(V(st.origin.x+(x+0.5)*st.sx,st.origin.y+(y+0.5)*st.sy,
           st.origin.z+(z+0.5)*st.sz));
@@ -47,8 +50,9 @@ const {openGamePage}=require('./support/browser-runtime.cjs');
           const start=performance.now();
           __browserGameTest.step(1,dt);
           const simulated=performance.now();
-          camera.position.set(-8,5,16);camera.lookAt(-13,3,-6);
-          scene.updateMatrixWorld(true);renderer.render(scene,camera);
+          if(tower){camera.position.set(cx+11,9,cz+38);camera.lookAt(cx,16,cz);}
+          else{camera.position.set(-8,5,16);camera.lookAt(-13,3,-6);}
+          renderer.render(scene,camera);
           const end=performance.now();
           this.frames.push({tick:this.tick,elapsed:dt*1000,cpu:simulated-start,render:end-simulated,
             workMs:end-start,drawCalls:renderer.info.render.calls,
@@ -61,7 +65,11 @@ const {openGamePage}=require('./support/browser-runtime.cjs');
         const probe=__collapsePerf;
         if(probe.tick%2===0)for(let n=0;n<3&&probe.footings.length;n++)
           voxelPhysics.damageAt(st,probe.footings.pop(),WEAPONS.cannon.structuralPower,V(0,0,-1));
-        if(probe.tick<(scenario==='house'?1:240)&&probe.tick%40===0)explode(V(-15,1.8,-4));
+        if(probe.tick<(scenario==='house'?1:240)&&probe.tick%40===0){
+          if(tower)explode(V(st.origin.x+st.nx*st.sx*(0.15+0.7*(probe.tick/40)/5),
+            st.origin.y+1.1,st.origin.z+st.nz*st.sz));
+          else explode(V(-15,1.8,-4));
+        }
         originalSimulate(dt);probe.tick++;
       };
     },scenario);
@@ -76,9 +84,9 @@ const {openGamePage}=require('./support/browser-runtime.cjs');
       }
       requestAnimationFrame(frame);
     }));
-    else for(let batch=0;batch<16;batch++)await page.evaluate(()=>{
-      for(let frame=0;frame<30;frame++)__collapsePerf.step();
-    });
+    else for(let batch=0;batch<8*hz/30;batch++)await page.evaluate(rate=>{
+      for(let frame=0;frame<30;frame++)__collapsePerf.step(1/rate);
+    },hz);
     const {profile}=await cdp.send('Profiler.stop');
     const result=await page.evaluate(()=>({frames:__collapsePerf.frames,stats:voxelPhysics.stats(),
       removed:__collapsePerf.structures-voxelPhysics.stats().voxels,
@@ -90,7 +98,7 @@ const {openGamePage}=require('./support/browser-runtime.cjs');
     result.summary={all:summary(result.frames,'cpu'),collapse:summary(collapse,'cpu'),
       settled:summary(result.frames.filter(f=>f.tick>=720),'cpu'),render:summary(result.frames,'render'),
       workMs:summary(result.frames,'workMs'),drawCalls:summary(result.frames,'drawCalls'),
-      overBudget:result.frames.filter(f=>f.workMs>1000/60).length,samples:result.frames.length};
+      overBudget:result.frames.filter(f=>f.workMs>1000/hz).length,budgetMs:1000/hz,samples:result.frames.length};
     if(realtime)result.summary.animationFrameMs=summary(collapse,'elapsed');
     result.scenario=scenario;result.realtime=realtime;
     result.errors=runtime.errors;
@@ -98,6 +106,8 @@ const {openGamePage}=require('./support/browser-runtime.cjs');
     fs.writeFileSync(`test-results/collapse-${label}.json`,JSON.stringify(result,null,2));
     fs.writeFileSync(`test-results/collapse-${label}.cpuprofile`,JSON.stringify(profile));
     await page.screenshot({path:path.resolve(`test-results/collapse-${label}.png`)});
+    if(!realtime)assert.equal(result.frames.at(-1).tick,960);
+    if(scenario==='tower')assert.ok(result.removed>30000,'tower must lose its support');
     assert.equal(result.safety.nativeLocked,false);
     assert.equal(result.safety.requests,0);
     assert.deepEqual(result.errors,[]);

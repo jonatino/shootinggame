@@ -61,7 +61,8 @@ function update(dt){
   if(!Number.isFinite(dt)||dt<=0)return;
   const elapsed=Math.min(dt,SIMULATION_STEP*SIMULATION_MAX_STEPS);
   simulationAccumulator+=elapsed;
-  const simulationDeadline=performance.now()+SIMULATION_CPU_BUDGET_MS;
+  const frameStart=performance.now();
+  const simulationDeadline=frameStart+SIMULATION_CPU_BUDGET_MS;
   let steps=0;
   while(simulationAccumulator+1e-10>=SIMULATION_STEP&&steps<SIMULATION_MAX_STEPS){
     previousPlayerPosition.copy(player.pos);
@@ -79,7 +80,7 @@ function update(dt){
       break;
     }
   }
-  voxelPhysics.syncVisuals();
+  voxelPhysics.syncVisuals(frameStart);
   updateHint(elapsed);
   /* Interpolate only presentation. Collision always reads the current fixed
      state, and a respawn or traversal transition never interpolates through a
@@ -169,6 +170,58 @@ function updatePerformanceHud(frameMs,now){
   performanceWindowMs=0;
   performanceWindowFrames=0;
 }
+
+// Cull only when the entire bounding sphere swept along the sunlight
+// misses the view. A shadow from behind the camera can still be visible.
+const renderFrustum=new THREE.Frustum(),viewProjection=new THREE.Matrix4();
+const sunlight=V(),hiddenForRender=[],casterSphere=new THREE.Sphere();
+function casterInView(center,radius,planes,direction,range){
+  let near=0,far=range;
+  for(const plane of planes){
+    const d=plane.distanceToPoint(center)+radius;
+    const slope=plane.normal.dot(direction);
+    if(slope>0)near=Math.max(near,-d/slope);
+    else if(slope<0)far=Math.min(far,-d/slope);
+    else if(d<0)return false;
+    if(near>far)return false;
+  }
+  return true;
+}
+// Three normally walks the entire graph before onBeforeRender. Prepare
+// visibility first, then update visible branches once, before either pass.
+scene.autoUpdate=false;
+scene.onBeforeRender=(renderer,world,view)=>{
+  renderFrustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(view.projectionMatrix,view.matrixWorldInverse));
+  sunlight.subVectors(sun.target.position,sun.position).normalize();
+  const range=renderer.shadowMap.enabled?sun.shadow.camera.far:0;
+  const padding=2*(sun.shadow.camera.right-sun.shadow.camera.left)/sun.shadow.mapSize.x;
+  for(const v of vehicles){
+    // A full vehicle length from the centre encloses all moving parts
+    // including rotors and the extended barrel. Pad for the PCF filter.
+    const radius=v.spec.length+1;
+    if(!v.mesh.visible||casterInView(v.mesh.position,radius,renderFrustum.planes,sunlight,range))continue;
+    hiddenForRender.push(v.mesh);
+    v.mesh.visible=false;
+  }
+  if(voxelPhysics.prepareDraws)voxelPhysics.prepareDraws();
+  for(const root of world.children){
+    if(!root.visible)continue;
+    root.updateMatrixWorld();
+    const body=root.userData.voxelBody;
+    if(!range||!body)continue;
+    for(const mesh of body.inner.children){
+      if(!mesh.visible||!mesh.castShadow)continue;
+      casterSphere.copy(mesh.geometry.boundingSphere).applyMatrix4(mesh.matrixWorld);
+      // Include a two-texel PCF footprint on the directional shadow map.
+      if(casterInView(casterSphere.center,casterSphere.radius+padding,renderFrustum.planes,sunlight,range))continue;
+      hiddenForRender.push(mesh);mesh.visible=false;
+    }
+  }
+};
+scene.onAfterRender=()=>{
+  for(const mesh of hiddenForRender)mesh.visible=true;
+  hiddenForRender.length=0;
+};
 
 let last=performance.now();
 let gameFrameRequest=null;

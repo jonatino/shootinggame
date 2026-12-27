@@ -296,3 +296,98 @@ test('an intact floor carries its entire batch when its support fails',()=>{
   })()`);
   assert.deepEqual(result,{parts:4,intact:true,opaque:true,separate:4,old:0,voxels:1023});
 });
+
+test('a local cut in a falling section preserves its bridge until the last supporting cell breaks',()=>{
+  const runtime=createVoxelRuntime({seed:8120});
+  const result=runtime.json(`(()=>{
+    const material=subject.material('brick',0x995544);
+    const b=dropBlock(0,18,0,8.25,8.25,0.5,{materialAt:(a,c,d,x,y,z)=>
+      x!==16||y===16&&z===0?material:0});
+    function cut(x,y,z){
+      const p=new THREE.Vector3((x+0.5)*b.vs,(y+0.5)*b.vs,(z+0.5)*b.vs)
+        .sub(b.com).applyQuaternion(b.q).add(b.pos);
+      subject.carveSphere(p,0.08,{only:b,power:1.2,noise:0});
+    }
+    const initial=b.activeN;
+    cut(6,6,0);
+    const local=[subject.chunks.length,b.activeN];
+    cut(16,16,0);
+    return {initial,local,split:subject.chunks.map(c=>c.activeN).sort((a,b)=>a-b)};
+  })()`);
+  assert.deepEqual(result,{initial:2113,local:[1,2112],split:[1055,1056]});
+});
+
+test('glass on a moving grid draws in the original order through edits and camera fades',()=>{
+  const runtime=createVoxelRuntime({seed:8121});
+  const result=runtime.json(`(()=>{
+    const glass=subject.material('glass',0x92b9cd),brick=subject.material('brick',0xaa7755);
+    const b=dropBlock(0,14,0,8,8,0.25,{materialAt:(a,c,d,x,y,z)=>y%4===0?brick:glass});
+    function check(){
+      subject.syncVisuals();subject.prepareDraws();
+      const panes=b.renderChunks.filter(e=>e&&e.glass).map(e=>e.glass).sort((a,c)=>a.id-c.id);
+      const merged=b.windows.geometry;
+      let vertex=0,index=0;
+      for(const pane of panes){
+        if(pane.visible)return false;
+        const g=pane.geometry;
+        for(const key of ['position','normal','color']){
+          const src=g.attributes[key],dst=merged.attributes[key];
+          for(let i=0;i<src.count*3;i++)if(src.array[i]!==dst.array[vertex*3+i])return false;
+        }
+        for(let i=0;i<g.index.count;i++)if(g.index.array[i]+vertex!==merged.index.array[index++])return false;
+        vertex+=g.attributes.position.count;
+      }
+      return b.windows.visible&&vertex===merged.attributes.position.count&&index===merged.index.count;
+    }
+    function cutFrame(x){
+      const p=new THREE.Vector3((x+0.5)*b.vs,4.5*b.vs,b.vs/2)
+        .sub(b.com).applyQuaternion(b.q).add(b.pos);
+      subject.carveSphere(p,0.08,{noise:0,power:1.2,only:b});
+    }
+    cutFrame(4);
+    const initial=check();
+    const old=b.windows,version=old.geometry.index.version;
+    subject.setBodyFaded(b,true);
+    const hidden=b.inner.children.every(m=>m.material.opacity!==0.38||!m.visible);
+    subject.setBodyFaded(b,false);
+    for(let i=0;i<15;i++)subject.prepareDraws();
+    const stable=b.windows===old&&old.geometry.index.version===version;
+    const packed=b.renderChunks.some(e=>e&&e.batch);
+    cutFrame(8);
+    const edited=check();
+    let enclosed=true;
+    for(const mesh of b.inner.children){
+      const g=mesh.geometry,s=g.boundingSphere,p=g.attributes.position,v=new THREE.Vector3();
+      for(let i=0;i<p.count;i++)if(v.fromBufferAttribute(p,i).distanceTo(s.center)>s.radius+1e-6)enclosed=false;
+    }
+    return {initial,hidden,stable,packed,edited,enclosed,count:b.activeN};
+  })()`);
+  assert.deepEqual(result,{initial:true,hidden:true,stable:true,packed:true,edited:true,enclosed:true,count:1022});
+});
+
+test('damage after an interpolation frame invalidates the prepared contact samples',()=>{
+  function replay(prepare){
+    const runtime=createVoxelRuntime({seed:8122});
+    runtime.context.prepare=prepare;
+    return runtime.json(`(()=>{
+      const b=dropBlock(0,1.5,0,4,2,2);
+      function cut(x){
+        const p=new THREE.Vector3((x+0.5)*b.vs,0.125,0.125).sub(b.com)
+          .applyQuaternion(b.q).add(b.pos);
+        subject.carveSphere(p,0.08,{noise:0,power:1.2,only:b});
+      }
+      cut(1);
+      subject.update(1/120,true);
+      subject.syncVisuals(prepare?performance.now():undefined);
+      const ready=!b.pointsDirty;
+      cut(14);
+      const invalidated=b.pointsDirty;
+      step(1);
+      return {ready,invalidated,points:Array.from(b.points.subarray(0,b.pointCount*3)),
+        pose:[...b.pos.toArray(),...b.q.toArray()],contacts:subject.stats().contacts};
+    })()`);
+  }
+  const lazy=replay(false),prepared=replay(true);
+  assert.ok(!lazy.ready&&prepared.ready&&prepared.invalidated&&prepared.points.length>0);
+  assert.deepEqual({...lazy,ready:true},prepared);
+});

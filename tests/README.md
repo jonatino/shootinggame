@@ -30,10 +30,14 @@ SwiftShader takes about a second per full-world frame or screenshot; set
   profile of footing damage and a blast on the brick house, including the
   released sections, debris chips and fire.
   Use `chain` instead of `house` for six blasts and a much larger collapse.
+  Use `npm run test:collapse-perf -- current - tower fixed120` to render the
+  largest skyscraper losing its support course and taking six blasts over
+  960 frames. This uses the same support and blast pattern as the CPU stress test.
   Append `realtime` to exercise normal animation-frame catch-up and record frame
   intervals. The default steps eight simulated seconds at a fixed display rate.
-  Fixed samples disable the CPU catch-up budget inside the test page to measure
-  the same two physics ticks per sample; real-time samples retain the budget.
+  Fixed samples disable the CPU catch-up budget inside the test page.
+  The default runs two game ticks per frame and `fixed120` runs one.
+  Real-time samples retain the budget.
   Replace `-` with a saved `voxel_physics.js` path for a before/after comparison.
   An optional final argument selects a saved `js/game-loop.js` as well.
   Profiles, frame samples and screenshots go to `test-results/collapse-<label>.*`.
@@ -45,15 +49,19 @@ SwiftShader takes about a second per full-world frame or screenshot; set
   Replace `-` with a saved source directory containing `voxel_physics.js` and
   `js/` for comparison. Profiles, samples and screenshots go to
   `test-results/rapid-<label>.*`. All input remains inside the guarded test page.
-  Append `fixed` to replay exactly 600 frames and 1,200 physics ticks with the
-  catch-up budget disabled in the test page. Fixed runs drive idle sway from
+  Append `fixed` to replay 600 frames or use
+  `npm run test:rapid-fire-perf -- current - fire fixed120` for 1,200 frames.
+  Both run 1,200 game ticks with the catch-up budget disabled in the test page.
+  Fixed runs drive idle sway from
   the replay tick so the muzzle follows the same path. In seeded browser runs
   Three.js uses a separate random sequence for rendering resources, keeping
   mesh allocations from changing shot spread or fracture seeds.
 
 Both browser profiles include median, p95, p99 and peak simulation time,
 render submission time, combined work (`workMs`) and camera draw calls.
-`overBudget` counts measured samples above 16.67 ms. The collapse profile
+`overBudget` counts measured samples above `budgetMs` (8.33 ms in `fixed120`,
+16.67 ms otherwise). Rigid bodies step at 60 Hz in both modes. The
+120 Hz replay includes both solve and interpolation frames. The collapse profile
 includes the first blast. Rapid fire excludes a half-second warm-up.
 GPU completion and display pacing can add more time. Use the real-time
 run to check actual frame intervals. When comparing builds, check the shot

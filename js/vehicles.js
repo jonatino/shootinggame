@@ -108,7 +108,9 @@ function createVehicle(type,x,z,yaw=0){
   root.userData.friction=0.04;
   const hull=new THREE.Mesh(new THREE.BoxGeometry(spec.width,collisionHeight,spec.length),dark);
   root.raycast=(raycaster,hits)=>{
-    root.updateMatrixWorld(true);hull.matrixWorld.copy(root.matrixWorld);
+    // The collision hull needs the chassis transform only. Updating every
+    // wheel, cabin fixture and track link per ray can dwarf the ray test.
+    root.updateWorldMatrix(true,false);hull.matrixWorld.copy(root.matrixWorld);
     const start=hits.length;THREE.Mesh.prototype.raycast.call(hull,raycaster,hits);
     for(let i=start;i<hits.length;i++)hits[i].object=root;
   };
@@ -131,42 +133,6 @@ function spawnWorldVehicles(){
   createVehicle('blackhawk',17,55);
   createVehicle('f35',34,55);
 }
-
-// The fleet has tens of thousands of voxel instances. Even behind the
-// camera each assembly normally draws into the directional shadow map.
-// Intersect its bounding sphere swept along the sunlight with the view
-// planes. A common interval is required for any visible shadow or vehicle.
-const vehicleView=new THREE.Frustum(),vehicleProjection=new THREE.Matrix4();
-const sunlight=V(),hiddenVehicles=[];
-function vehicleOrShadowInView(center,radius,planes,direction,range){
-  let near=0,far=range;
-  for(const plane of planes){
-    const d=plane.distanceToPoint(center)+radius;
-    const slope=plane.normal.dot(direction);
-    if(slope>0)near=Math.max(near,-d/slope);
-    else if(slope<0)far=Math.min(far,-d/slope);
-    else if(d<0)return false;
-    if(near>far)return false;
-  }
-  return true;
-}
-scene.onBeforeRender=(renderer,world,view)=>{
-  vehicleView.setFromProjectionMatrix(vehicleProjection.multiplyMatrices(view.projectionMatrix,view.matrixWorldInverse));
-  sunlight.subVectors(sun.target.position,sun.position).normalize();
-  const range=renderer.shadowMap.enabled?sun.shadow.camera.far:0;
-  for(const v of vehicles){
-    // A full vehicle length from the centre encloses all moving parts
-    // including rotors and the extended barrel. Pad for the PCF filter.
-    const radius=v.spec.length+1;
-    if(!v.mesh.visible||vehicleOrShadowInView(v.mesh.position,radius,vehicleView.planes,sunlight,range))continue;
-    hiddenVehicles.push(v.mesh);
-    v.mesh.visible=false;
-  }
-};
-scene.onAfterRender=()=>{
-  for(const mesh of hiddenVehicles)mesh.visible=true;
-  hiddenVehicles.length=0;
-};
 
 function nearbyVehicle(){
   if(player.mode!=='ground')return null;
