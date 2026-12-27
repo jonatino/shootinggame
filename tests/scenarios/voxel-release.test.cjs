@@ -654,10 +654,11 @@ test('a late solve can borrow one mesh pass without starving later edits',()=>{
     const b=staticBlock(0,2,0,40,4,16);
     const probe=subject.__probe,initial=subject.stats().remeshes;
     probe.invalidateSurfaces(b);
-    const delayed=performance.now()-9;
-    subject.syncVisuals(delayed);
+    // The first pass has 0.75 ms left. A second, even later one must
+    // still rebuild queued geometry before we get a full frame again.
+    subject.syncVisuals(performance.now()-3.65);
     const first=subject.stats().remeshes-initial;
-    subject.syncVisuals(delayed);
+    subject.syncVisuals(performance.now()-9);
     const second=subject.stats().remeshes-initial;
     subject.syncVisuals(performance.now());
     const recovered=subject.stats().remeshes-initial;

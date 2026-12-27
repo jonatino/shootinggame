@@ -5111,7 +5111,7 @@ void main(){
       ud.sleeping=b.sleeping;
     }
     // Reserve time for effects, glass, shadows and draw submission. If
-    // less than half a millisecond remains, avoid unpacking a batch and
+    // less than a millisecond remains, avoid unpacking a batch and
     // uploading the whole window grid twice for a single cut. Keep all
     // dirty chunks queued and reclaim up to one frame's unused slots.
     // A second late frame must make progress even under sustained load.
@@ -5121,7 +5121,7 @@ void main(){
     }else{
       const limit=MESH_SLOTS+remeshCarry,start=remeshCount;
       const available=min(MESH_MS,frameStart+MESH_DEADLINE_MS-clockNow());
-      if(meshDeferred||available>=0.5)flushRenderQueue(limit,meshDeferred?max(1,available):available);
+      if(meshDeferred||available>=1)flushRenderQueue(limit,max(1,available));
       const built=remeshCount-start;
       meshDeferred=renderQueue.size>0&&built===0;
       remeshCarry=renderQueue.size?min(MESH_SLOTS,limit-built):0;
