@@ -21,6 +21,8 @@ function simulate(dt){
   weaponRecoilPitch*=Math.exp(-dt*9.5);
   weaponRecoilRoll*=Math.exp(-dt*11);
   updateWeaponFire(dt);
+  updateCharges(dt);
+  updateVehicles(dt);
   moveFwd.set(-Math.sin(camYaw),0,-Math.cos(camYaw));
   moveRight.set(-moveFwd.z,0,moveFwd.x);
   const ix=(keys.KeyD?1:0)-(keys.KeyA?1:0);
@@ -42,6 +44,7 @@ function simulate(dt){
   updateRockets(dt);
   voxelPhysics.update(dt,true);
   updateChunks(dt,true);
+  syncVehicleDriver();
   updateDummies(dt);
   updatePickups(dt);
 }

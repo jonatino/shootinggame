@@ -92,6 +92,13 @@ const Sfx=(()=>{
     rpg(){noise(0.45,0.45,900,180);osc('sawtooth',150,38,0.42,0.4,null);},
     cannon(){noise(0.04,0.18,5200,680);osc('square',155,72,0.045,0.16,null);},
     explosion(){noise(0.8,0.75,760,70);osc('sine',95,28,0.62,0.62,null);},
+    /* Structural collapse: a low thump scaled by impact energy and distance. */
+    crash(level){const l=Math.max(0.05,Math.min(1,level));
+      noise(0.35+l*0.6,0.18+l*0.5,420+l*500,60);osc('sine',70,26,0.3+l*0.4,0.14+l*0.4,null);},
+    crumble(level){const l=Math.max(0.05,Math.min(1,level));noise(0.5+l*0.5,0.12+l*0.25,1500,240);},
+    glass(level){const l=Math.max(0.1,Math.min(1,level));
+      noise(0.18,0.08+l*0.16,7200,3200);osc('triangle',2400,3600,0.06,0.05+l*0.06,null);
+      osc('triangle',3100,1900,0.09,0.04+l*0.05,null,0.03);},
     hit(){osc('square',320,150,0.07,0.2,null);},
     hurt(){osc('sine',230,85,0.26,0.34,null);noise(0.2,0.24,1300,320);},
     pickup(){osc('sine',520,900,0.12,0.2,null);osc('sine',680,1100,0.12,0.16,null,0.05);},
@@ -204,7 +211,7 @@ function isCameraDynamicOccluder(mesh){
      traversal ray, so standing beside one rock still raycast all 35k world
      voxels. Moving/fallen pieces keep the dynamic path below. */
   return !!(ud&&ud.kind!=='voxelField'&&
-    (ud.kind==='cell'||ud.kind==='voxelChunk'||ud.cameraFade||
+    (ud.kind==='cell'||ud.kind==='voxelChunk'||ud.vehicle||ud.cameraFade||
      ud.staticFragment||ud.sleeping));
 }
 function cameraOccluderGridKey(x,z){return x+'_'+z;}
@@ -524,7 +531,7 @@ function dynamicChunkMaterial(base){
 }
 
 const voxelPhysics=createVoxelDestructionEngine({
-  THREE,scene,groundY:0,gravity:WORLD_GRAVITY,
+  THREE,scene,camera,groundY:0,gravity:WORLD_GRAVITY,
   addStaticBox:addPhysicsBox,
   removeStaticBox:removePhysicsBox,
   addOccluder,
@@ -538,9 +545,39 @@ const voxelPhysics=createVoxelDestructionEngine({
   },
   onDestroyed(count){
     debrisKilled+=count;
-    updateStatsUI();
+    if(typeof updateStatsUI==='function')updateStatsUI();
+  },
+  onImpact(energy,point){
+    /* Distance-attenuated crash for heavy structural impacts, rate limited. */
+    const now=performance.now();
+    if(now-lastCrashSound<70||energy<9000)return;
+    const listener=camera.position,d=listener.distanceTo(point);
+    const level=Math.cbrt(energy/1e6)*Math.max(0,1-d/90);
+    if(level<0.06)return;
+    lastCrashSound=now;
+    Sfx.crash(level);if(level>0.25)Sfx.crumble(level);
+  },
+  onShatter(point,count){
+    const now=performance.now();
+    if(now-lastGlassSound<45)return;
+    lastGlassSound=now;
+    Sfx.glass(Math.min(1,0.25+count*0.08)*Math.max(0.15,1-camera.position.distanceTo(point)/70));
+  },
+  onDetonate(point,blast){
+    /* Explosive props and demolition charges go through the full combat
+       explosion so characters, cover and audio respond as for a rocket. */
+    if(typeof explode==='function')explode(point,blast);
+    else voxelPhysics.explode(point,blast);
+  },
+  onCharacterHit(position,speed,mass){
+    /* Falling and flying rubble hurts. Enemies take the same blow through
+       their own push path; the player only when it is their capsule. */
+    if(typeof player==='undefined'||position!==player.pos)return;
+    const damage=Math.round(Math.min(100,(speed-4.5)*Math.cbrt(mass)*1.1));
+    if(damage>3&&typeof damagePlayer==='function'){damagePlayer(damage);camShake=Math.min(0.6,camShake+0.25);}
   }
 });
+let lastCrashSound=0,lastGlassSound=0;
 
 function fract(n){return n-Math.floor(n);}
 function h3(a,b,c){return fract(Math.sin(a*127.1+b*311.7+c*74.7)*43758.5453);}

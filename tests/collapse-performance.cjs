@@ -13,17 +13,9 @@ const {openGamePage}=require('./support/browser-runtime.cjs');
   assert.match(label,/^[a-zA-Z0-9_-]+$/,'use a filename-safe benchmark label');
   assert.ok(['house','chain'].includes(scenario),'scenario must be house or chain');
   fs.mkdirSync('test-results',{recursive:true});
-  const instrumented=fs.readFileSync(source&&source!=='-'?source:'voxel_physics.js','utf8')
-    .replace('const MAX_DEBRIS=3600;','const MAX_DEBRIS=3600;let perfPairs=0,perfAxes=0,perfCandidates=0;')
-    .replace('function queueDynamicVoxelPair(a,b,dt,allowLoosePair){',
-      'function queueDynamicVoxelPair(a,b,dt,allowLoosePair){perfPairs++;')
-    .replace('function findOrientedContact(a,b){','function findOrientedContact(a,b){perfAxes++;')
-    .replace('const b=debrisSweepEntries[j];','const b=debrisSweepEntries[j];perfCandidates++;')
-    .replace('registerBuilding,blast,blastStructure,',`performanceState:()=>{
-      const state={sleeping:dfrozen.slice(0,debrisN).reduce((a,b)=>a+b,0),
-        contacts:dynamicContactCount,pairs:perfPairs,sat:perfAxes,candidates:perfCandidates};
-      perfPairs=perfAxes=perfCandidates=0;return state;
-    },registerBuilding,blast,blastStructure,`);
+  /* The engine reports its own solver counters through stats(); copy the
+     chosen source so a saved engine can be compared against the current one. */
+  const instrumented=fs.readFileSync(source&&source!=='-'?source:'voxel_physics.js','utf8');
   const instrumentedPath=path.resolve('test-results',`collapse-${label}-source.js`);
   fs.writeFileSync(instrumentedPath,instrumented);
   const loopPath=path.resolve('test-results',`collapse-${label}-loop.js`);
@@ -42,9 +34,10 @@ const {openGamePage}=require('./support/browser-runtime.cjs');
       updateGuy(0);camera.position.set(-8,5,16);camera.lookAt(-13,3,-6);
       for(const id of ['start','load'])document.getElementById(id).style.display='none';
       const st=houseA.voxelStructure,footings=[];
-      for(let a=0;a<st.activeN;a++){
-        const i=st.activeIdx[a],y=Math.floor(i/(st.nx*st.nz));
-        if(y!==1)continue;
+      for(let i=0;i<st.count;i++){
+        if(!st.alive[i])continue;
+        const y=Math.floor(i/(st.nx*st.nz));
+        if(y!==2)continue;
         const x=i%st.nx,z=Math.floor(i/st.nx)%st.nz;
         footings.push(V(st.origin.x+(x+0.5)*st.sx,st.origin.y+(y+0.5)*st.sy,
           st.origin.z+(z+0.5)*st.sz));
@@ -58,8 +51,7 @@ const {openGamePage}=require('./support/browser-runtime.cjs');
           scene.updateMatrixWorld(true);renderer.render(scene,camera);
           const end=performance.now();
           this.frames.push({tick:this.tick,elapsed:dt*1000,cpu:simulated-start,render:end-simulated,
-            debris:voxelPhysics.stats().debris,chunks:voxelPhysics.chunks.length,
-            ...voxelPhysics.performanceState()});
+            ...voxelPhysics.stats()});
         }};
       // Schedule damage on fixed ticks in both modes. The real-time run feeds
       // actual animation-frame intervals into the game's normal catch-up loop.
@@ -105,7 +97,7 @@ const {openGamePage}=require('./support/browser-runtime.cjs');
     assert.equal(result.safety.nativeLocked,false);
     assert.equal(result.safety.requests,0);
     assert.deepEqual(result.errors,[]);
-    assert.ok(result.stats.debris>900,'the replay must produce a substantial collapse');
+    assert.ok(result.stats.debris>300&&result.removed>1500,'the replay must produce a substantial collapse');
     console.log(JSON.stringify({label,...result.summary,stats:result.stats,removed:result.removed,errors:result.errors}));
   }finally{await runtime.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

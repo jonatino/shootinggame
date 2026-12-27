@@ -7,16 +7,29 @@ frames, or walk a player across the authored map to reach a test subject.
 
 ## Commands
 
-- `npm test` — default tiny-world CPU regressions.
-- `npm run test:full` — full authored-world cooking and climb-graph integration.
+Every suite runs its test files in parallel, one process per file, through
+`support/compact-reporter.mjs`: a passing run prints one line naming the three
+slowest tests, and failures print in full.
+
+- `npm test` — default tiny-world CPU regressions (about 3 s).
+- `npm run test:file -- [--test-name-pattern=<regex>] <files>` — the same
+  reporter for chosen files. Options go before the files.
+- `npm run test:full` — full authored-world cooking and climb-graph integration,
+  plus the skyscraper demolition in its own file so the two cooks overlap.
 - `npm run test:browser` — rendering, mouse lock/fallback, pause, and settings checks.
 - `npm run test:stress` — seeded full-world support failure, secondary blasts, and bounded rubble; records CPU timings in `test-results/astra-stress.json`.
-- `npm run test:all` — CPU scenarios, full-world integration, stress, and browser checks.
+- `npm run test:all` — every suite at once (about 6 s).
+
+Browser tests and profiles draw on the GPU when one exists. Software
+SwiftShader takes about a second per full-world frame or screenshot; set
+`GAME_TEST_GPU=0` to force it.
+
 - `npm run test:bench` — measured timings and comparison with the old
   30-minute-per-prompt loop.
 - `npm run test:collapse-perf -- current - house` — guarded browser CPU/render
-  profile of footing damage and a blast, including about 1,000 rubble pieces.
-  Use `chain` instead of `house` for six blasts and the full 3,600-piece pool.
+  profile of footing damage and a blast on the brick house, including the
+  released sections, debris chips and fire.
+  Use `chain` instead of `house` for six blasts and a much larger collapse.
   Append `realtime` to exercise normal animation-frame catch-up and record frame
   intervals. The default steps eight simulated seconds at a fixed display rate.
   Fixed samples disable the CPU catch-up budget inside the test page to measure
@@ -51,6 +64,43 @@ frames, or walk a player across the authored map to reach a test subject.
 Tests and browser-only controls live under `tests/`; no test branches are added
 to production game files.
 
+`voxel-engine-advanced.test.cjs` covers the destruction beyond craters and
+connectivity: a blast in a sealed room empties its windows while an open-air
+pane at the same range survives; one round shatters a whole pane but not its
+neighbour; a shot barrel arms, detonates and chains to a neighbour within
+reach; dropped concrete fractures while timber stays whole; a hollow section
+pancakes from 20 m but not from 3 m; 160 t crushes timber posts but not brick
+piers; dynamic props rest and are thrown by blasts; brittle rims throw ejecta;
+explosions flash a light and scorch the ground. The gameplay suite plants
+demolition charges, rides one on a moving crate and checks the firing sequence.
+The full-world suite cuts a skyscraper's footing with charges and requires
+every upper tier to come down.
+
+Vehicle scenarios cover car, truck and Warthog acceleration, steering, braking,
+reverse, airborne gravity, swept impacts against thin solid walls, breaching a
+voxel wall, and safe entry/exit and respawn. Vehicles are legacy OBB bodies:
+they collide with the merged static voxel boxes, ram with an energy-scaled voxel
+bore, and push loose voxel bodies through the engine's external-body contacts.
+They cannot be retired into the debris budget. The guarded
+browser replay checks the authored fleet and keyboard interaction, and saves
+`test-results/vehicles.png`.
+
+The military fleet adds Humvee, Bradley and Abrams driving checks, Black Hawk
+and F-35B assisted-flight takeoff/landing and swept-wall checks, and seated
+operator/steering alignment for every vehicle. Aircraft use Space to rise and
+Ctrl to descend, W/S for forward/reverse thrust and A/D for yaw. E exits only
+after landing. Military dimensions and handling are tuned for the game; mounted
+weapons are decorative. The guarded browser replay also saves
+`test-results/military-fleet.png`.
+Track tests also check opposite belt travel during pivot turns. Flight checks
+cover engine spool-up and automatic F-35 landing-gear retraction/deployment.
+The browser replay saves close-up Humvee, Abrams, Black Hawk and F-35 views.
+Military visual regressions require the old solid drawing surfaces to be hidden
+and 6,000–25,000 exposed voxel instances per model, with a maximum 10 cm cell
+size. Finer wheels, controls, track links and turrets remain attached to their
+animated assemblies. These are render voxels; rigid-body simulation remains at
+vehicle scale to keep world collisions affordable.
+
 `createRuntime({gameplay:true,seed})` loads the real combat, character, HUD, actors,
 and fixed game loop into the tiny world. This covers firing cadence across display
 rates, capsule hits and cover, rocket ballistics, respawn, and stall handling
@@ -59,68 +109,81 @@ platforms, air momentum, held jumps, and the existing traversal behavior.
 Synthetic physics costs also verify that the frame CPU budget yields after
 complete fixed ticks and discards overdue work without banking a catch-up burst.
 
-The physics-refinement scenarios add 240 m/s fragment sweeps against 2 cm walls,
-ballistic free fall and spin-axis stability, friction, removal of a sleeping
-pile's support, camera wall retraction, slope and headroom limits, audio/randomness
-isolation, projectile visual recycling, pickup reach and visibility checks, and
-prevention of destroyed building cells regenerating from tiny resting fragments.
+The physics-refinement scenarios cover camera wall retraction, slope and
+headroom limits, audio/randomness isolation, projectile visual recycling, pickup
+reach and visibility, and prevention of destroyed building voxels regenerating
+from resting chips.
 
-Voxel chunk motion scenarios cover shooting tilted free and pivoting sections,
-blast release with inherited momentum, and continuous rotation under repeated
-hits. These guard against building interiors jumping out when the spin axis changes.
+The voxel engine has four CPU suites. `tests/support/voxel-runtime.cjs` loads a
+fresh engine instance (`subject`) beside the tiny world, with optional sandbox
+probes. One probe disables sleeping, which proves that piles come to rest through
+contact forces alone.
 
-Voxel chunk damage scenarios fire through tilted detached facades after their
-original building is destroyed. They cover continued cannon penetration, retained
-small-arms damage, local explosions, and severed sections keeping their world pose
-and momentum as they split. Destroyed sections must leave rendering, raycast, and
-collision lists while rubble remains within the existing pool limit.
+- **Dynamics:**
+  - ballistic flight and torque-free spin
+  - mass, centre of mass and the inertia tensor against the analytic box
+  - a dropped block resting flat and sleeping
+  - a tumbling body settling on a face
+  - a three-block stack with sleeping disabled
+  - Coulomb sliding distance
+  - a ledge shot out from under a resting block
+  - a 40 m/s body against a 25 cm wall
+  - momentum conservation between airborne bodies
+  - blast pressure waking rubble
+  - an external OBB (vehicle) pushing rubble and taking the reaction
+  - a seeded replay that must be identical
+- **Destruction:**
+  - a 0.3-power round drilling wood and glass but only chipping brick,
+    concrete and metal, until sustained fire breaks the brick
+  - explosion craters shrinking strictly from glass to heavy concrete, with
+    scorched rims
+  - merged colliders matching voxel occupancy exactly after random carving,
+    without growing the collider pool
+  - grid ray queries against an exhaustive voxel test for static and rotated
+    bodies
+  - a bore stopped by a metal plate and capped by its voxel limit
+  - body, chip, sprite and fire budgets under 40 blasts
+  - a 240 m/s debris chip against a thin wall
+- **Structure:**
+  - a cut wall releasing one rigid body with every voxel at its original
+    world position
+  - tiny islands becoming chips
+  - a flying dumbbell split at its bridge with continuous rigid motion
+  - intact house- and tower-scale shells standing with no failures
+  - a cantilever that survives a 25 % cut and collapses at 75 %
+  - a crate falling when its slab is removed
+  - a concrete block crushing a weakened timber floor
+  - fire spreading through timber and burning it away while brick survives
+  - a heavy block smashing through a timber floor that a light one does not
+    damage
+- **Gameplay** (through the real combat and character code):
+  - standing on rubble and being pushed out of it
+  - crush damage from a falling section
+  - the real weapon table against wood, glass and concrete, including the 20 mm
+    HEI burst
+  - an RPG blast cratering a wall, releasing its upper part, throwing debris
+    and starting fires
 
-Debris support scenarios cover internal wall seams, adjoining tiers, real ledges
-and their removal, fast downward wall contacts, gravity of a colliding airborne
-rubble cloud, and detached sections sliding down vertical walls. These use only
-the CPU harness and check motion and support rather than elapsed real time.
+The full-world test cooks every authored structure, then checks that:
 
-Rubble rest regressions measure linear motion, spin, and positional drift in
-108- and 640-brick piles, including runs with the physical sleep gate disabled
-inside the CPU sandbox. Foundation-supported and mixed-size piles exercise static
-support reactions under unequal loads. The tests also check prolonged free fall
-and energy transfer from spinning sections. The solver must dissipate motion
-through contact forces; age limits, forced sleeping, or deleting bricks cannot
-satisfy these checks.
+- static voxels collide through merged boxes rather than per-voxel boxes, and
+  every chunk mesh carries its own frustum bound
+- an undamaged world stands for three seconds without losing a voxel
+- tower rays match an exhaustive voxel test while visiting only the cells they
+  cross
+- climb probes do bounded voxel ray work
 
-Structural contact regressions put a core against the inside of a hollow shell
-and replay a cannon burst into the brick house's footing. They check the contact
-direction, conservation of the centre of mass, and per-tick correction distance
-so an interlocking core cannot be pushed out through its surrounding facade.
-
-Collision search regressions compare optimized searches against exhaustive body
-pairs, including rotated and fractured sections, fine cell grids, mixed-size
-rubble, sleeping neighbours and negative coordinates. A large external body
-must not cause quadratic voxel searches. Another 3,000 seeded box pairs compare
-all fifteen separating axes against independent world-space projections, with
-near-parallel edges included. These checks enforce geometry and bounded work;
-the separate performance replay reports timings without hardware-specific limits.
-The exhaustive reference includes buried cells omitted by the surface search.
-Cached face exposure is checked independently against surviving neighbours after
-rotation and fracture. Ray searches compare exact hit points, faces and instance
-IDs against Three.js's exhaustive instanced-mesh raycast, including transformed
-and damaged sections, rays starting inside them, and short near/far intervals.
-
-Progressive collapse scenarios drop heavy sections through three floors and a
-crate, including seeded debris between the falling section and its supports.
-They cover impact work, sustained bearing loads, fast thin-floor impacts, ledge
-tipping, disconnected collision bounds, and soft landings without rebuilding
-the original grid. Two cannon replays use the Northwest Spire's authored grid
-and measure clearance of the breach after firing stops. Rotated loose bricks
-must touch at their real faces, and pile contacts must converge with sleeping
-disabled. The browser replay saves the intact facade, active breach, and settled
-result for visual comparison using the same guarded browser runtime.
+The stress test cuts a tower's support course with real cannon damage plus
+secondary blasts, and checks finite state and every engine budget. The guarded
+browser replay renders a cannon breach of the Northwest Spire before, during
+and after the collapse.
 
 Browser checks exercise both denied and simulated pointer lock, actual settings
 controls, Escape, focus loss, and rendering. They save menu and game screenshots
 under `test-results/`. Stress timings exclude WebGL/GPU work and deliberately have
 no hardware-dependent pass threshold; finite state and physics pool limits are
-the assertions.
+the assertions. Run `npm run test:stress` alone when its timings matter, since
+other suites share the CPU during `test:all`.
 
 ## System mouse isolation
 

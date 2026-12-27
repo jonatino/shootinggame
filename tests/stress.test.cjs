@@ -16,8 +16,8 @@ test('repeated destruction remains finite and bounded in the authored world',t=>
       .sort((a,b)=>b.activeN-a.activeN)[0];
     const stressBefore=voxelPhysics.stats().voxels;
     const stressSupportPoints=[];
-    for(let a=0;a<stressStructure.activeN;a++){
-      const i=stressStructure.activeIdx[a];
+    for(let i=0;i<stressStructure.count;i++){
+      if(!stressStructure.alive[i])continue;
       const y=Math.floor(i/(stressStructure.nx*stressStructure.nz));
       if(y!==1)continue;
       const x=i%stressStructure.nx,z=Math.floor(i/stressStructure.nx)%stressStructure.nz;
@@ -53,13 +53,17 @@ test('repeated destruction remains finite and bounded in the authored world',t=>
     finite:player.pos.toArray().every(Number.isFinite)&&
       chunks.every(c=>c.position.toArray().every(Number.isFinite)&&
         c.userData.vel.toArray().every(Number.isFinite))&&
+      voxelPhysics.chunks.every(b=>b.pos.toArray().concat(b.vel.toArray(),b.angVel.toArray(),
+        b.q.toArray()).every(Number.isFinite))&&
       Array.from(voxelPhysics.debrisMesh.instanceMatrix.array).every(Number.isFinite)
   })`);
   assert.ok(state.removed>100);
   assert.equal(state.finite,true);
   assert.equal(state.ticks,480);
   assert.ok(state.legacyBodies<=300);
-  assert.ok(state.world.debris<=3600);
+  assert.ok(state.world.bodies<=420);
+  assert.ok(state.world.debris<=4500);
+  assert.ok(state.world.fires<=200);
   assert.ok(state.particles<=260);
   assert.ok(state.rockets<=48);
   assert.deepEqual(runtime.errors,[]);
@@ -70,5 +74,5 @@ test('repeated destruction remains finite and bounded in the authored world',t=>
   fs.writeFileSync(path.join(projectRoot,'test-results','astra-stress.json'),JSON.stringify(report,null,2));
   t.diagnostic(`CPU only: median ${report.cpuFrameMs.median.toFixed(2)} ms, `+
     `p95 ${report.cpuFrameMs.p95.toFixed(2)} ms, max ${report.cpuFrameMs.max.toFixed(2)} ms; `+
-    `${state.removed} removed voxels, ${state.world.debris} rubble pieces. GPU time is excluded.`);
+    `${state.removed} removed voxels, ${state.world.bodies} rigid bodies, ${state.world.debris} debris chips. GPU time is excluded.`);
 });

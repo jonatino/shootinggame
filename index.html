@@ -70,7 +70,11 @@
 <div id="ctl">
   <b>WASD</b> move &nbsp;<b>SHIFT</b> sprint &nbsp;<b>SHIFT+W</b> climb &nbsp;<b>C</b> climb down / grab ledge &nbsp;<b>S</b> let go &nbsp;<b>SPACE</b> jump / vault / climb on top<br>
   <b>mouse</b> look (click game to lock; RMB drag fallback) &nbsp;<b>LMB</b> shoot (∞ ammo) &nbsp;<b>1/2/3/4/5</b> pistol/rifle/shotgun/machine RPG/A-10 20mm &nbsp;<b>M</b> audio<br>
-  <b>E</b> pick up &nbsp;<b>wheel</b> camera distance &nbsp;<b>ESC</b> pause / settings<br>
+  <b>6</b> demolition charges (LMB plant) &nbsp;<b>F</b> detonate in sequence<br>
+  <b>E</b> pick up / enter / exit vehicle &nbsp;<b>wheel</b> camera distance &nbsp;<b>ESC</b> pause / settings<br>
+  Driving: <b>W / S</b> accelerate / reverse &nbsp;<b>A / D</b> steer &nbsp;<b>SPACE</b> brake<br>
+  Aircraft: <b>SPACE / CTRL</b> rise / descend &nbsp;<b>W/S</b> forward / back &nbsp;<b>A/D</b> yaw<br>
+  Military motor pool: beyond the brick house south of spawn<br>
   goal: blow everything up
 </div>
 <div id="stats">
@@ -114,17 +118,21 @@
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="./js/settings.js?v=1"></script>
-<script src="./voxel_physics.js?v=16"></script>
-<script src="./js/core.js?v=12"></script>
-<script src="./js/destruction.js?v=5"></script>
-<script src="./js/world.js?v=8"></script>
-<script src="./js/combat.js?v=16"></script>
-<script src="./js/climbing.js?v=10"></script>
-<script src="./js/player-controller.js?v=40"></script>
-<script src="./js/player-character.js?v=24"></script>
-<script src="./js/ui-effects.js?v=14"></script>
-<script src="./js/rigid-body.js?v=8"></script>
+<script src="./voxel_physics.js?v=18"></script>
+<script src="./js/core.js?v=14"></script>
+<script src="./js/destruction.js?v=7"></script>
+<script src="./js/world.js?v=10"></script>
+<script src="./js/combat.js?v=18"></script>
+<script src="./js/climbing.js?v=11"></script>
+<script src="./js/player-controller.js?v=42"></script>
+<script src="./js/player-character.js?v=26"></script>
+<script src="./js/ui-effects.js?v=16"></script>
+<script src="./js/rigid-body.js?v=9"></script>
 <script src="./js/actors.js?v=8"></script>
-<script src="./js/game-loop.js?v=15"></script>
+<script src="./js/vehicles.js?v=6"></script>
+<script src="./js/military-vehicles.js?v=3"></script>
+<script src="./js/military-voxel-models.js?v=1"></script>
+<script>spawnWorldVehicles();</script>
+<script src="./js/game-loop.js?v=16"></script>
 </body>
 </html>

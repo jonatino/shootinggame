@@ -4,6 +4,89 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {createRuntime}=require('../support/game-runtime.cjs');
 
+test('both boots face forward with level soles in the first rendered pose',()=>{
+  const runtime=createRuntime({gameplay:true,seed:621});
+  const boots=runtime.json(`(()=>{
+    guy.updateMatrixWorld(true);
+    const forward=V(0,0,1).applyQuaternion(guy.quaternion);
+    return [legL,legR].map(leg=>{
+      const q=leg.foot.getWorldQuaternion(new THREE.Quaternion());
+      return {forward:V(0,0,1).applyQuaternion(q).dot(forward),
+        up:V(0,1,0).applyQuaternion(q).dot(UP)};
+    });
+  })()`);
+  for(const boot of boots){
+    assert.ok(boot.forward>0.99,`boot points sideways at startup: ${boot.forward}`);
+    assert.ok(boot.up>0.99,`boot sole is tilted at startup: ${boot.up}`);
+  }
+});
+
+test('boots retain their heading through a run, camera turn, jump, and return to idle',()=>{
+  for(const rate of [30,60,144]){
+    const runtime=createRuntime({gameplay:true,seed:622});
+    const result=runtime.json(`(()=>{
+      const dt=1/${rate};
+      const step=(ticks,dir)=>{
+        for(let tick=0;tick<ticks;tick++){
+          __stepGround(1,dir,{dt,sprint:true});updateGuy(dt);
+        }
+      };
+      step(${rate},[0,0,-1]);camYaw=1.2;
+      step(${rate},[-1,0,0]);player.jumpBuffer=0.14;
+      step(${rate*2},[0,0,0]);
+      guy.updateMatrixWorld(true);
+      const forward=V(0,0,1).applyQuaternion(guy.quaternion);
+      return {grounded:player.onGround,boots:[legL,legR].map(leg=>{
+        const q=leg.foot.getWorldQuaternion(new THREE.Quaternion());
+        return {forward:V(0,0,1).applyQuaternion(q).dot(forward),
+          up:V(0,1,0).applyQuaternion(q).dot(UP)};
+      })};
+    })()`);
+    assert.equal(result.grounded,true);
+    for(const boot of result.boots){
+      assert.ok(boot.forward>0.99,`${rate} FPS boot heading drifted: ${boot.forward}`);
+      assert.ok(boot.up>0.99,`${rate} FPS boot sole did not settle: ${boot.up}`);
+    }
+  }
+});
+
+test('boot soles follow a slope and then plant against a climbing wall',()=>{
+  const runtime=createRuntime({gameplay:true,seed:623});
+  const result=runtime.json(`(()=>{
+    const settle=()=>{
+      for(let tick=0;tick<120;tick++){
+        __testClock.advance(1000/60);updateGuy(1/60);
+      }
+    };
+    const read=(normal,forward)=>[legL,legR].map(leg=>{
+      const q=leg.foot.getWorldQuaternion(new THREE.Quaternion());
+      return {contact:V(0,1,0).applyQuaternion(q).dot(normal),
+        forward:V(0,0,1).applyQuaternion(q).dot(forward)};
+    });
+    const ramp=__addBox({center:[0,0.25,0],size:[4,0.5,4]});
+    ramp.rotation.z=0.35;ramp.updateMatrixWorld(true);
+    __setPlayer([0,0.5,0]);player.heading=0.65;settle();
+    const slope=read(V(0,1,0).applyQuaternion(ramp.quaternion),
+      V(0,0,1).applyQuaternion(guy.quaternion));
+
+    __clearTinyWorld();
+    camera.position.set(0.55,1.8,5.6);camera.lookAt(V(0.55,1.55,0));
+    camera.updateMatrixWorld(true);
+    __addBox({center:[0,2,-0.8],size:[2,4,0.25],climbable:true});
+    buildGraph();tryGrab(false);__stepAttach(120);settle();
+    return {slope,mode:player.mode,wall:read(V(0,0,1),UP)};
+  })()`);
+  assert.equal(result.mode,'hang');
+  for(const boot of result.slope){
+    assert.ok(boot.contact>0.99,`sole lost slope contact: ${boot.contact}`);
+    assert.ok(boot.forward>0.97,`toes turned sideways on slope: ${boot.forward}`);
+  }
+  for(const boot of result.wall){
+    assert.ok(boot.contact>0.99,`sole lost wall contact: ${boot.contact}`);
+    assert.ok(boot.forward>0.99,`toes must point up the wall: ${boot.forward}`);
+  }
+});
+
 test('movement and automatic cannon cadence agree at 30, 60, and 144 FPS',()=>{
   const samples=[30,60,144].map(fps=>{
     const runtime=createRuntime({gameplay:true,seed:610});

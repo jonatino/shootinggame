@@ -122,10 +122,14 @@ let staticBoxGridStamp=0;
 function staticBoxGridKey(x,z){return x+'_'+z;}
 function indexStaticBox(box){
   if(!box||settledBoxSet.has(box)||box._staticGridIndexed)return;
-  const minX=Math.floor(box.min.x/STATIC_BOX_GRID_CELL);
-  const maxX=Math.floor(box.max.x/STATIC_BOX_GRID_CELL);
-  const minZ=Math.floor(box.min.z/STATIC_BOX_GRID_CELL);
-  const maxZ=Math.floor(box.max.z/STATIC_BOX_GRID_CELL);
+  /* Merged voxel colliders are pooled per collision chunk and reshaped in
+     place after every edit. Index them by the chunk's fixed bounds so a
+     reshaped box always stays in the buckets its chunk covers. */
+  const bounds=box._indexBounds||box;
+  const minX=Math.floor(bounds.min.x/STATIC_BOX_GRID_CELL);
+  const maxX=Math.floor(bounds.max.x/STATIC_BOX_GRID_CELL);
+  const minZ=Math.floor(bounds.min.z/STATIC_BOX_GRID_CELL);
+  const maxZ=Math.floor(bounds.max.z/STATIC_BOX_GRID_CELL);
   const span=(maxX-minX+1)*(maxZ-minZ+1);
   if(span>64)staticBoxGridLarge.push(box);
   else for(let gx=minX;gx<=maxX;gx++)for(let gz=minZ;gz<=maxZ;gz++){
@@ -525,6 +529,7 @@ function integrateChunkRotation(c,dt){
 }
 
 function staticizeChunk(c){
+  if(c.userData.vehicle)return false;
   const ci=chunks.indexOf(c);
   if(ci<0)return false;
   c.updateMatrixWorld(true);
@@ -553,6 +558,7 @@ function freeChunkSlot(epicenter){
   let candidate=null,bestScore=-Infinity;
   for(const c of chunks){
     const ud=c.userData;
+    if(ud.vehicle)continue;
     let supportedByMovingChunk=!!(ud.supportChunk&&chunks.indexOf(ud.supportChunk)>=0);
     if(!supportedByMovingChunk&&ud.supportChunks){
       for(const support of ud.supportChunks){
@@ -987,6 +993,7 @@ function resolveStaticBoxes(body){
     setStaticBodyFromBox(box);
     const penetration=findObbContact(body,staticBody);
     if(penetration>=0){
+      if(body.vehicle&&vehicleImpact(body,box,satNormal,satContact))continue;
       const kind=ownerData&&ownerData.kind;
       const target=structuralTargetForMesh(owner);
       const bodyParent=body.mesh&&body.mesh.userData&&body.mesh.userData.parent;
@@ -1199,7 +1206,7 @@ function simulateChunkStep(dt){
      sleep pose, and it lets the structural release wave keep finding slots. */
   for(const c of chunks){
     const ud=c.userData;
-    if(!ud.supported)continue;
+    if(!ud.supported||ud.vehicle)continue;
     const materialDamping=ud.fractureKind==='glass'?1.8:
       (ud.fractureKind==='wood'?3.0:4.1);
     const speed=ud.vel.length();
@@ -1220,6 +1227,7 @@ function simulateChunkStep(dt){
   if(supportPathStamp>=2147483647)supportPathStamp=1;
   for(let i=chunks.length-1;i>=0;i--){
     const c=chunks[i],ud=c.userData;
+    if(ud.vehicle)continue;
     const lowEnergy=ud.vel.lengthSq()<=DEBRIS_REST_SPEED*DEBRIS_REST_SPEED&&
       ud.angVel.lengthSq()<=DEBRIS_REST_SPIN*DEBRIS_REST_SPIN;
     const stableSupport=ud.staticSupported||hasStaticSupportPath(ud);

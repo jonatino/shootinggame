@@ -1337,13 +1337,19 @@ function registerVoxelBuilding(dObj,x,z,w,d,h,mat,options){
   }
   const structure=voxelPhysics.registerBuilding({
     dObj,x,y:options.y,z,width:w,depth:d,height:h,color:mat&&mat.color?mat.color.getHex():0x999999,
-    voxelSize:options.voxelSize||0.68,
+    voxelSize:options.voxelSize||0.25,
     materialKind:options.materialKind||dObj.fractureKind||'masonry',
     shape:options.shape||'shell',occupancy:options.occupancy,colorAt:options.colorAt,
+    materialAt:options.materialAt,
     strength:options.strength,cellType:options.cellType,anchorBase:options.anchorBase,
-    simulateLoads:options.simulateLoads
+    simulateLoads:options.simulateLoads,explosive:options.explosive,dynamic:options.dynamic
   });
   dObj.voxelManaged=true;dObj.voxelStructure=structure;
+  /* Authored roofs and rounding to whole voxels can extend past the nominal
+     box; blasts and traversal use the real voxel bounds. */
+  const voxelBounds=new THREE.Box3(structure.origin.clone(),
+    V(structure.maxX,structure.maxY,structure.maxZ));
+  if(dObj.worldBox)dObj.worldBox.union(voxelBounds);else dObj.worldBox=voxelBounds;
   structure.mesh.userData.parent=dObj;
   root.userData=Object.assign({},root.userData,{voxelStructure:structure});
   if(options.climb!==false&&dObj.cellClimbEnabled!==false){

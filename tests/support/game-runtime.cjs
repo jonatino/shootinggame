@@ -25,7 +25,10 @@ const fullScripts = [
   'js/player-character.js',
   'js/ui-effects.js',
   'js/rigid-body.js',
-  'js/actors.js'
+  'js/actors.js',
+  'js/vehicles.js',
+  'js/military-vehicles.js',
+  'js/military-voxel-models.js'
 ];
 
 const tinyWorldPrelude = String.raw`

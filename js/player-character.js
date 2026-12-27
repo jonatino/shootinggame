@@ -249,7 +249,18 @@ gunCannon.add(cannonRotor);
 let cannonRotorSpeed=0;
 gunGroup.add(gunCannon);
 
+/* Detonator: a grip with a safety cap, a red button and an antenna. */
+const gunCharge=new THREE.Group();
+const detBody=bodyBox(0.08,0.16,0.07,M.dark);gunCharge.add(detBody);
+const detCap=bodyBox(0.06,0.03,0.06,M.red);detCap.position.set(0,0.095,0);gunCharge.add(detCap);
+const detAntenna=new THREE.Mesh(new THREE.CylinderGeometry(0.006,0.006,0.2,5),M.metal);
+detAntenna.position.set(0.028,0.17,0.02);gunCharge.add(detAntenna);
+const detBrick=bodyBox(0.13,0.08,0.05,new THREE.MeshLambertMaterial({color:0xc9b98a}));
+detBrick.position.set(-0.02,-0.02,-0.08);gunCharge.add(detBrick);
+gunCharge.scale.setScalar(1.25);
+gunGroup.add(gunCharge);
 function updateGunVisual(){
+  gunCharge.visible=playerWpn.cur==='charge';
   gunPistol.visible=playerWpn.cur==='pistol';
   gunRifle.visible=playerWpn.cur==='rifle';
   gunShotgun.visible=playerWpn.cur==='shotgun';
@@ -276,14 +287,16 @@ const weaponHoldProfiles={
   rifle:{mount:[-0.44,1.34,0.19],primary:[0,-0.07,0.14],support:[-0.05,-0.03,-0.18],primaryGrip:gripPrimaryQ,supportGrip:gripSupportQ},
   shotgun:{mount:[-0.43,1.34,0.18],primary:[0,-0.07,0.22],support:[-0.05,-0.025,-0.25],primaryGrip:gripPrimaryQ,supportGrip:gripSupportQ},
   rpg:{mount:[-0.4,1.37,0.17],primary:[0,-0.07,0.05],support:[-0.04,-0.015,-0.28],primaryGrip:gripPrimaryQ,supportGrip:gripSupportQ},
-  cannon:{mount:[-0.42,1.35,0.19],primary:[0,-0.09,0.18],support:[-0.06,-0.02,-0.24],primaryGrip:gripPrimaryQ,supportGrip:gripSupportQ}
+  cannon:{mount:[-0.42,1.35,0.19],primary:[0,-0.09,0.18],support:[-0.06,-0.02,-0.24],primaryGrip:gripPrimaryQ,supportGrip:gripSupportQ},
+  charge:{mount:[-0.62,1.34,0.12],primary:[0,-0.05,-0.03],support:null,offHand:[0.35,0.82,0.02],primaryGrip:gripPrimaryQ}
 };
 const weaponMuzzlePoints={
   pistol:[0,0.02,-0.21],
   rifle:[0,0,-0.58],
   shotgun:[0,0.01,-0.62],
   rpg:[0,0.02,-0.82],
-  cannon:[0,0,-0.86]
+  cannon:[0,0,-0.86],
+  charge:[0,0.04,-0.12]
 };
 const ikShoulder=V(),ikReach=V(),ikDirection=V(),ikEffectiveTarget=V(),ikBend=V();
 const ikElbow=V(),ikUpperDir=V(),ikLowerDir=V();
@@ -320,8 +333,9 @@ const climbRenderClearFrom=V(),climbRenderClearDelta=V();
 const groundFootNormalL=V(0,1,0),groundFootNormalR=V(0,1,0);
 const vaultFootAuthoredL=V(),vaultFootAuthoredR=V();
 const vaultPlantLocalL=V(),vaultPlantLocalR=V();
-const footWorldUp=V(),footAdjustQ=new THREE.Quaternion(),footWorldQ=new THREE.Quaternion();
-const footParentQ=new THREE.Quaternion(),footTargetQ=new THREE.Quaternion();
+const footWorldUp=V(),footWorldForward=V(),footWorldRight=V();
+const footFrameMatrix=new THREE.Matrix4(),footWorldQ=new THREE.Quaternion();
+const footParentQ=new THREE.Quaternion();
 const footPoseQ=new THREE.Quaternion(),footPoseEuler=new THREE.Euler();
 const weaponWorldQ=new THREE.Quaternion();
 const climbRigInverseQ=new THREE.Quaternion();
@@ -643,22 +657,68 @@ function groundGaitFootPitch(phase,swingWindow,runBlend){
 
 function alignFootSurface(chain,normalWorld,blend,pitch=0,roll=0){
   if(!chain.foot)return;
-  const n=normalWorld&&normalWorld.lengthSq()>0.25?normalWorld:UP;
-  chain.foot.getWorldQuaternion(footWorldQ);
-  footWorldUp.set(0,1,0).applyQuaternion(footWorldQ);
-  footAdjustQ.setFromUnitVectors(footWorldUp,n);
-  footWorldQ.premultiply(footAdjustQ);
-  chain.foot.parent.getWorldQuaternion(footParentQ).invert();
-  footTargetQ.copy(footParentQ).multiply(footWorldQ);
+  footWorldUp.copy(normalWorld&&normalWorld.lengthSq()>0.25?normalWorld:UP).normalize();
+  /* Leveling only the sole preserves the shin's IK twist, which points both
+     toes sideways at spawn and accumulates more yaw through the gait. Author
+     the complete surface frame: toes follow the body on ground and point up
+     the wall when climbing. */
+  const forward=Math.abs(footWorldUp.y)<0.55?UP:bodyForward;
+  footWorldForward.copy(forward).addScaledVector(footWorldUp,-forward.dot(footWorldUp)).normalize();
+  footWorldRight.crossVectors(footWorldUp,footWorldForward).normalize();
+  footWorldForward.crossVectors(footWorldRight,footWorldUp).normalize();
+  footFrameMatrix.makeBasis(footWorldRight,footWorldUp,footWorldForward);
+  footWorldQ.setFromRotationMatrix(footFrameMatrix);
   if(Math.abs(pitch)>0.0001||Math.abs(roll)>0.0001){
     footPoseEuler.set(pitch,0,roll,'XYZ');
     footPoseQ.setFromEuler(footPoseEuler);
-    footTargetQ.multiply(footPoseQ);
+    footWorldQ.multiply(footPoseQ);
   }
-  chain.foot.quaternion.slerp(footTargetQ,Math.max(0,Math.min(1,blend)));
+  /* Smooth in world space so a newly solved knee cannot twist the previous
+     boot pose. Initialize directly for the very first rendered frame. */
+  if(!chain.footWorldQ)chain.footWorldQ=footWorldQ.clone();
+  else chain.footWorldQ.slerp(footWorldQ,Math.max(0,Math.min(1,blend)));
+  chain.foot.parent.getWorldQuaternion(footParentQ).invert();
+  chain.foot.quaternion.copy(footParentQ).multiply(chain.footWorldQ);
 }
 
+const driverFacing=new THREE.Quaternion().setFromAxisAngle(UP,Math.PI);
+const driverTarget=V(),driverPole=V(),driverHandWorld=V();
+let wasSeatedDriver=false;
+function poseVehicleDriver(vehicle){
+  wasSeatedDriver=true;
+  guy.scale.setScalar(0.85);
+  guy.quaternion.copy(vehicle.mesh.quaternion).multiply(driverFacing);
+  guy.position.copy(vehicle.driverSeat).add(V(0,-0.92*0.85,0))
+    .applyQuaternion(vehicle.mesh.quaternion).add(vehicle.mesh.position);
+  tilt.position.set(0,0,0);tilt.rotation.set(0,0,0);
+  pelvis.position.set(0,0.92,0);pelvis.rotation.set(0,0,0);
+  torso.position.set(0,1.18,0);torso.rotation.set(0,0,0);
+  head.position.set(0,1.78,0);head.rotation.set(0,0,0);
+  torsoShell.scale.y=1;gunGroup.visible=false;
+  for(const [chain,side] of [[legL,1],[legR,-1]]){
+    chain.root.position.set(side*0.16,0.92,0);
+    driverTarget.set(side*0.18,0.4,0.55);driverPole.set(0,0,1);
+    applyLimbIK(chain,driverTarget,driverPole,1);
+    chain.foot.quaternion.copy(chain.root.quaternion).multiply(chain.joint.quaternion).invert();
+  }
+  vehicle.mesh.updateMatrixWorld(true);guy.updateMatrixWorld(true);
+  for(const [chain,side] of [[armL,1],[armR,-1]]){
+    chain.root.visible=true;chain.root.position.set(side*0.32,1.51,0);
+    driverHandWorld.set(-side*0.2,0,0);
+    vehicle.steeringWheel.localToWorld(driverHandWorld);
+    driverTarget.copy(driverHandWorld);tilt.worldToLocal(driverTarget);
+    driverPole.set(side,-0.6,-0.2);applyLimbIK(chain,driverTarget,driverPole,1);
+    chain.hand.rotation.set(0,0,0);
+  }
+  guy.updateMatrixWorld(true);
+}
 function updateGuy(dt){
+  guy.visible=true;
+  if(player.mode==='vehicle'&&drivenVehicle){poseVehicleDriver(drivenVehicle);return;}
+  if(wasSeatedDriver){
+    wasSeatedDriver=false;guy.scale.setScalar(1);guy.rotation.set(0,0,0);gunGroup.visible=true;
+    for(const chain of [armL,armR,legL,legR]){chain.ikTarget=null;chain.footWorldQ=null;}
+  }
   const now=performance.now()/1000;
   const mode=player.mode;
   if(mode!=='ground'){
@@ -1480,7 +1540,7 @@ function updateCam(dt){
   /* Keep the normal chase framing stable. Sprint is communicated with a
      restrained FOV change; walking into a collider must never lift or pull the
      camera even if input remains held. */
-  const dist=5.6*camZoom*(traversalCamera?0.84:1);
+  const dist=(player.mode==='vehicle'?(drivenVehicle.spec.flight?18:10):5.6)*camZoom*(traversalCamera?0.84:1);
   camTmp1.set(player.pos.x,player.pos.y+1.55,player.pos.z); /* target height */
   camTmp2.set(Math.sin(camYaw)*Math.cos(camPitch),Math.sin(camPitch),Math.cos(camYaw)*Math.cos(camPitch)); /* offset dir */
   /* desired camera position with dynamic shoulder offset */
@@ -1501,6 +1561,7 @@ function updateCam(dt){
   let d=L,hardHit=null,softHit=null;
   cameraFadeHits.length=0;
   for(const hit of hits){
+    if(player.mode==='vehicle'&&drivenVehicle&&hit.object===drivenVehicle.mesh)continue;
     if(isVaultCameraSurface(hit.object)){
       if(cameraFadeHits.length<8&&cameraFadeHits.indexOf(hit.object)<0)cameraFadeHits.push(hit.object);
       continue;

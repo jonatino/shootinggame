@@ -22,8 +22,14 @@ test('full authored world cooks on the CPU without rendering', () => {
     rendererFrames:renderer.renderCount
   })`);
 
-  assert.equal(state.voxel.structures, 63);
-  assert.ok(state.boxes > 36000);
+  /* 63 authored buildings and rocks, plus trees and the shells of loose
+     props (furniture, barrels, propane) that start as resting bodies. */
+  assert.ok(state.voxel.structures >= 150, JSON.stringify(state.voxel));
+  assert.ok(state.voxel.bodies >= 80 && state.voxel.awake === 0,
+    'loose props must start as resting bodies: '+JSON.stringify(state.voxel));
+  assert.ok(state.voxel.voxels > 250000, 'the authored world uses fine voxels');
+  assert.ok(state.boxes > 6000 && state.boxes < state.voxel.voxels / 10,
+    'static voxels collide through merged boxes, not one box per voxel');
   assert.equal(state.skyscrapers.length, 4);
   assert.ok(Math.min(...state.skyscrapers.map(tower=>tower.height)) >= 70);
   assert.ok(Math.max(...state.skyscrapers.map(tower=>tower.height)) >= 95);
@@ -38,15 +44,33 @@ test('full authored world cooks on the CPU without rendering', () => {
   assert.ok(graph.links > 12000);
   assert.equal(runtime.evaluate('renderer.renderCount'), 0);
 
+  const standingWorld = runtime.json(String.raw`(()=>{
+    /* Undamaged authored structures carry their own weight indefinitely. */
+    const before=voxelPhysics.structures.map(st=>st.activeN);
+    const bodiesBefore=voxelPhysics.stats().bodies;
+    for(let i=0;i<360;i++)voxelPhysics.update(1/120,true);
+    const after=voxelPhysics.structures.map(st=>st.activeN);
+    const s=voxelPhysics.stats();
+    return {changed:after.filter((n,i)=>n!==before[i]).length,bodies:s.bodies-bodiesBefore,
+      awake:s.awake,fires:s.fires,detonations:s.detonations};
+  })()`);
+  assert.deepEqual(standingWorld, {changed:0,bodies:0,awake:0,fires:0,detonations:0},
+    'no authored structure may fail, shed voxels or wake props without damage');
+
   const voxelFieldCulling = runtime.json(String.raw`(()=>{
+    /* Each structure renders as greedy-meshed chunks with their own bounds. */
+    let chunkMeshes=0;
     const boundsValid=voxelPhysics.structures.every(structure=>{
-      const sphere=structure.mesh.geometry.boundingSphere;
-      if(!structure.mesh.frustumCulled||!sphere)return false;
-      const halfDiagonal=Math.hypot(structure.nx*structure.sx,
-        structure.ny*structure.sy,structure.nz*structure.sz)*0.5;
-      return sphere.radius>=halfDiagonal;
+      let ok=true;
+      structure.mesh.traverse(node=>{
+        if(!node.isMesh||node===structure.mesh)return;
+        chunkMeshes++;
+        const sphere=node.geometry.boundingSphere;
+        if(!node.frustumCulled||!sphere||!(sphere.radius>0))ok=false;
+      });
+      return ok;
     });
-    const structure=voxelPhysics.structures[26];
+    const structure=voxelPhysics.structures.find(st=>st.mesh.name==='Northwest Spire tier 1');
     let facade=null;
     for(let y=1;y<structure.ny-1&&!facade;y++)for(let x=1;x<structure.nx-1;x++){
       const i=(y*structure.nz+structure.nz-1)*structure.nx+x;
@@ -68,7 +92,7 @@ test('full authored world cooks on the CPU without rendering', () => {
     rc.set(origin,direction);rc.far=SHOT_MAX_DISTANCE;
     const exhaustiveHit=rc.intersectObjects(allTargets,false)[0];
     return {
-      boundsValid,broadCount:broadTargets.length,allCount:allTargets.length,
+      boundsValid,chunkMeshes,broadCount:broadTargets.length,allCount:allTargets.length,
       sameObject:!!broadHit&&!!exhaustiveHit&&broadHit.object===exhaustiveHit.object,
       hitDistanceError:broadHit&&exhaustiveHit?
         broadHit.point.distanceTo(exhaustiveHit.point):Infinity,
@@ -77,7 +101,8 @@ test('full authored world cooks on the CPU without rendering', () => {
   })()`);
 
   assert.equal(voxelFieldCulling.boundsValid, true,
-    'every static voxel field needs a conservative aggregate frustum bound');
+    'every voxel chunk mesh needs its own frustum bound');
+  assert.ok(voxelFieldCulling.chunkMeshes > 200);
   assert.equal(voxelFieldCulling.sameObject, true,
     'the shot broadphase must preserve the exhaustive raycast result');
   assert.ok(voxelFieldCulling.hitDistanceError < 1e-8);
@@ -86,14 +111,13 @@ test('full authored world cooks on the CPU without rendering', () => {
     'a skyscraper shot must not raycast every world occluder');
 
   const voxelRayTraversal = runtime.json(String.raw`(()=>{
-    const structure=voxelPhysics.structures[26],mesh=structure.mesh;
-    const referenceGeometry=mesh.geometry.clone();
-    referenceGeometry.boundingSphere=null;
-    referenceGeometry.computeBoundingSphere();
-    scene.updateMatrixWorld(true);
+    const structure=voxelPhysics.structures.find(st=>st.mesh.name==='Northwest Spire tier 1');
+    const mesh=structure.mesh,solid=[];
+    for(let i=0;i<structure.count;i++)if(structure.alive[i])solid.push(i);
+    const box=new THREE.Box3(),point=new THREE.Vector3(),local=new THREE.Ray();
     let mismatches=0,maxPointError=0,maxCellTests=0,compared=0;
     for(let sample=0;sample<96;sample++){
-      const cell=structure.activeIdx[(sample*97)%structure.activeN];
+      const cell=solid[(sample*977)%solid.length];
       const x=cell%structure.nx;
       const z=Math.floor(cell/structure.nx)%structure.nz;
       const y=Math.floor(cell/(structure.nx*structure.nz));
@@ -108,58 +132,35 @@ test('full authored world cooks on the CPU without rendering', () => {
       rc.set(origin,direction);rc.near=0.01;rc.far=SHOT_MAX_DISTANCE;
       const accelerated=[];mesh.raycast(rc,accelerated);
       maxCellTests=Math.max(maxCellTests,structure.lastRaycastCellTests||0);
-      const aggregateGeometry=mesh.geometry;
-      mesh.geometry=referenceGeometry;
-      const exhaustive=[];
-      THREE.InstancedMesh.prototype.raycast.call(mesh,rc,exhaustive);
-      mesh.geometry=aggregateGeometry;
-      accelerated.sort((a,b)=>a.distance-b.distance||a.instanceId-b.instanceId);
-      exhaustive.sort((a,b)=>a.distance-b.distance||a.instanceId-b.instanceId);
-      if(accelerated.length!==exhaustive.length){mismatches++;continue;}
-      if(!accelerated.length)continue;
+      /* Exhaustive reference: every solid voxel as an axis-aligned box. */
+      local.set(origin,direction);
+      let best=Infinity;
+      for(const i of solid){
+        const vx=i%structure.nx,vz=Math.floor(i/structure.nx)%structure.nz,
+          vy=Math.floor(i/(structure.nx*structure.nz));
+        box.min.set(structure.origin.x+vx*structure.sx,structure.origin.y+vy*structure.sy,
+          structure.origin.z+vz*structure.sz);
+        box.max.set(box.min.x+structure.sx,box.min.y+structure.sy,box.min.z+structure.sz);
+        /* Front faces only: a voxel containing the origin is not a hit. */
+        if(box.containsPoint(origin))continue;
+        if(local.intersectBox(box,point)){const d=point.distanceTo(origin);if(d<best)best=d;}
+      }
+      if(!accelerated.length&&best===Infinity)continue;
       compared++;
-      const pointError=accelerated[0].point.distanceTo(exhaustive[0].point);
-      maxPointError=Math.max(maxPointError,pointError);
-      if(pointError>1e-8||
-         accelerated[0].instanceId!==exhaustive[0].instanceId||
-         accelerated[0].face.normal.distanceTo(exhaustive[0].face.normal)>1e-8)
-        mismatches++;
+      if(!accelerated.length){mismatches++;continue;}
+      const error=Math.abs(accelerated[0].distance-best);
+      maxPointError=Math.max(maxPointError,error);
+      if(error>1e-6)mismatches++;
     }
-    referenceGeometry.dispose();
-    return {mismatches,maxPointError,maxCellTests,compared,
-      activeInstances:structure.activeN};
+    return {mismatches,maxPointError,maxCellTests,compared,solidVoxels:solid.length};
   })()`);
 
   assert.equal(voxelRayTraversal.mismatches, 0,
-    'grid traversal must return the exhaustive instance hit, face, and point');
-  assert.equal(voxelRayTraversal.maxPointError, 0);
+    'grid traversal must return the nearest voxel face of an exhaustive test');
+  assert.ok(voxelRayTraversal.maxPointError < 1e-6);
   assert.equal(voxelRayTraversal.compared, 96);
-  assert.ok(voxelRayTraversal.maxCellTests < voxelRayTraversal.activeInstances / 20,
-    'a tower ray must visit its crossed grid cells, not every rendered instance');
-
-  const exactVoxelCulling = runtime.json(String.raw`(()=>{
-    const testCamera=new THREE.PerspectiveCamera(75,16/9,0.1,500);
-    const frustum=new THREE.Frustum(),projection=new THREE.Matrix4();
-    const sphereTest=THREE.Frustum.prototype.__voxelBoundsIntersectsObject;
-    let sphereInstances=0,boxInstances=0;
-    scene.updateMatrixWorld(true);
-    for(let sample=0;sample<24;sample++){
-      const angle=sample*Math.PI*2/24;
-      testCamera.position.set(Math.cos(angle)*18,8,Math.sin(angle)*18);
-      testCamera.lookAt(0,12,0);testCamera.updateMatrixWorld(true);
-      projection.multiplyMatrices(testCamera.projectionMatrix,
-        testCamera.matrixWorldInverse);
-      frustum.setFromProjectionMatrix(projection);
-      for(const structure of voxelPhysics.structures){
-        if(sphereTest.call(frustum,structure.mesh))sphereInstances+=structure.activeN;
-        if(frustum.intersectsObject(structure.mesh))boxInstances+=structure.activeN;
-      }
-    }
-    return {sphereInstances,boxInstances};
-  })()`);
-
-  assert.ok(exactVoxelCulling.boxInstances < exactVoxelCulling.sphereInstances,
-    'exact tower bounds should reject sphere false positives without hiding visible cells');
+  assert.ok(voxelRayTraversal.maxCellTests < voxelRayTraversal.solidVoxels / 20,
+    'a tower ray must visit its crossed grid cells, not every voxel');
 
   const traversalFireGate = runtime.json(String.raw`(()=>{
     const states=[
@@ -452,16 +453,16 @@ test('full authored world cooks on the CPU without rendering', () => {
     const nearbyCount=nearbyClimbHoldIndices(hintOrigin,2.7).length;
     let exactChecks=0,voxelRays=0;
     const originalHangPos=hangPos;
-    const originalInstancedRaycast=THREE.InstancedMesh.prototype.raycast;
     hangPos=(...args)=>{exactChecks++;return originalHangPos(...args);};
-    THREE.InstancedMesh.prototype.raycast=function(...args){
-      if(this.userData&&this.userData.kind==='voxelField')voxelRays++;
-      return originalInstancedRaycast.apply(this,args);
-    };
+    const restore=[];
+    for(const st of voxelPhysics.structures){
+      const original=st.mesh.raycast;restore.push([st.mesh,original]);
+      st.mesh.raycast=function(...args){voxelRays++;return original.apply(this,args);};
+    }
     climbGrabRetryAt=0;
     tryGrab(false);
     hangPos=originalHangPos;
-    THREE.InstancedMesh.prototype.raycast=originalInstancedRaycast;
+    for(const [mesh,original] of restore)mesh.raycast=original;
     return {
       nearbyCount,exactChecks,voxelRays,mode:player.mode,target:player.moveTo,
       voxelSurface:!!(HOLDS[player.moveTo]&&HOLDS[player.moveTo].voxelSurface)
@@ -500,23 +501,25 @@ test('full authored world cooks on the CPU without rendering', () => {
     player.cool=0;player.grace=0;camYaw=0;targetYaw=0;
     keys.ShiftLeft=false;keys.KeyW=true;
     let voxelRays=0;
-    const originalInstancedRaycast=THREE.InstancedMesh.prototype.raycast;
-    THREE.InstancedMesh.prototype.raycast=function(...args){
-      if(this.userData&&this.userData.kind==='voxelField')voxelRays++;
-      return originalInstancedRaycast.apply(this,args);
-    };
+    const restore=[];
+    for(const st of voxelPhysics.structures){
+      const original=st.mesh.raycast;restore.push([st.mesh,original]);
+      st.mesh.raycast=function(...args){voxelRays++;return original.apply(this,args);};
+    }
     const forward=new THREE.Vector3(0,0,-1);
+    let zAt30=0;
     for(let i=0;i<60;i++){
       groundStep(1/60,forward);
       updateCam(1/60);
+      if(i===29)zAt30=player.pos.z;
     }
-    THREE.InstancedMesh.prototype.raycast=originalInstancedRaycast;
+    for(const [mesh,original] of restore)mesh.raycast=original;
     keys.KeyW=false;
     return {
       voxelRays,
       nearbyBoxes:getPlayerStaticBoxCandidates().length,
       totalBoxes:boxes.length,
-      pos:player.pos.toArray()
+      pos:player.pos.toArray(),zAt30
     };
   })()`);
 
@@ -524,8 +527,12 @@ test('full authored world cooks on the CPU without rendering', () => {
     'contact frames must raycast at most the local voxel field');
   assert.ok(rockContactWork.nearbyBoxes < rockContactWork.totalBoxes / 20,
     'contact collision must stay inside the static broadphase neighborhood');
-  assert.ok(Math.abs(rockContactWork.pos[2]-2.8568888888888884) < 1e-6,
+  /* Cubic voxels place the rock face a few centimetres from the old
+     non-cubic lattice; the player may close that gap but no more. */
+  assert.ok(Math.abs(rockContactWork.pos[2]-2.8568888888888884) < 0.12,
     'held movement must remain blocked by the rock');
+  assert.ok(Math.abs(rockContactWork.pos[2]-rockContactWork.zAt30) < 1e-6,
+    'a blocked player must make no further progress into the rock');
 
   const localizedActorDamage = runtime.json(String.raw`(()=>{
     const enemy=enemies[0],leg=enemy.partStates.leftLeg;

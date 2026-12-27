@@ -1,29 +1,164 @@
 /* World construction, voxel props, actors, and pickups. Loaded in order from index.html. */
-function makeDestructibleHouse(x,z,w,d,h,mat,sillYs){
-  /* Four columns/depth slices keep a collapsed room readable as structural
-     slabs and wall sections instead of a handful of oversized dice, while
-     the fixed solver still has a bounded body count per building. */
-  const dObj=makeDestructible(w,h,d,x,h/2,z,mat,{
-    hp:150,climb:true,cells:4,sliceH:2.2,cellShell:true
-  });
-  for(let i=0;i<sillYs.length;i++){
-    const sill=addBox(w+0.36,0.14,d+0.36,x,sillYs[i],z,M.trim,{collide:true});
-    registerStructuralExtra(dObj,sill,'trim',V(w+0.36,0.14,d+0.36),0.38);
+/* Teardown-style voxel authoring. Each palette entry pairs a physical
+   material with a colour; the renderer adds per-voxel shading noise, so a few
+   tones per surface are enough for a hand-built look. */
+const HOUSE_VOXEL=0.25,TOWER_VOXEL=0.5;
+function voxelTones(kind,hex,levels,spread){
+  const base=new THREE.Color(hex),out=[];
+  for(let i=0;i<levels;i++){
+    const f=1-spread+2*spread*i/Math.max(1,levels-1);
+    out.push(voxelPhysics.material(kind,base.clone().multiplyScalar(f)));
   }
-  const trimTop=new THREE.Mesh(new THREE.BoxGeometry(w+0.7,0.38,d+0.7),M.trim);
-  trimTop.position.set(x,h-0.19,z);trimTop.castShadow=true;trimTop.receiveShadow=true;
-  scene.add(trimTop);addOccluder(trimTop);
-  dObj.trimBox=box3Of(trimTop);dObj.trimBox.owner=trimTop;addPhysicsBox(dObj.trimBox);
-  const roofMesh=new THREE.Mesh(new THREE.BoxGeometry(w+0.9,0.34,d+0.9),M.roof);
-  roofMesh.position.set(x,h+0.17,z);roofMesh.castShadow=true;roofMesh.receiveShadow=true;
-  scene.add(roofMesh);addOccluder(roofMesh);
-  dObj.roofBox=box3Of(roofMesh);dObj.roofBox.owner=roofMesh;addPhysicsBox(dObj.roofBox);
-  dObj.roof=roofMesh;
-  dObj.trimTop=trimTop;
-  registerStructuralExtra(dObj,trimTop,'trim',V(w+0.7,0.38,d+0.7),0.8);
-  registerStructuralExtra(dObj,roofMesh,'roof',V(w+0.9,0.34,d+0.9),1.5);
-  registerVoxelBuilding(dObj,x,z,w,d,h,mat);
+  return out;
+}
+function voxelHash(x,y,z){
+  let h=Math.imul(x|0,73856093)^Math.imul(y|0,19349663)^Math.imul(z|0,83492791);
+  h=Math.imul(h^(h>>>13),1274126177);
+  return ((h^(h>>>16))>>>0)/4294967296;
+}
+function pickTone(tones,x,y,z){return tones[Math.min(tones.length-1,(voxelHash(x,y,z)*tones.length)|0)];}
+
+/* Brick or stone house: bonded walls with quoins and a concrete footing,
+   framed windows on every storey, a front doorway, wooden plank floors and
+   a pitched tiled timber roof with a chimney. */
+function houseMaterialAt(nx,nz,wallRows,wallHex,stone,doorSide){
+  const wall=voxelTones('brick',wallHex,4,0.11);
+  const quoin=voxelTones('brick',new THREE.Color(wallHex).multiplyScalar(1.28).getHex(),2,0.05);
+  const footing=voxelTones('concrete',0x6e6a63,2,0.06);
+  const plank=voxelTones('wood',0x8f6d45,3,0.12);
+  const joist=voxelPhysics.material('wood',0x5a4330);
+  const frame=voxelPhysics.material('wood',0xe6dfcf);
+  const doorFrame=voxelPhysics.material('wood',0x4a3524);
+  const glass=voxelPhysics.material('glass',0x9fd2e4);
+  const tile=voxelTones('wood',0x7b3f2d,3,0.13);
+  const ridge=voxelPhysics.material('wood',0x4b2a20);
+  const chimney=voxelTones('brick',0x7a4636,2,0.08);
+  const storey=12,ridgeAlongX=nx>=nz,span=ridgeAlongX?nz:nx,length=ridgeAlongX?nx:nz;
+  const roofRows=Math.ceil(span/2)+1;
+  const chimneyA=Math.max(2,Math.round(length*0.22)),chimneyB=Math.max(1,Math.round(span*0.3));
+  const windowLayout=extent=>{
+    const P=10,W=6,count=Math.max(0,Math.floor((extent-4+(P-W))/P));
+    const used=count?count*W+(count-1)*(P-W):0;
+    return {start:Math.floor((extent-used)/2),used,P,W};
+  };
+  const layoutX=windowLayout(nx),layoutZ=windowLayout(nz);
+  const plaster=voxelTones('plaster',0xe2d9c6,2,0.04);
+  const partitionX=Math.floor(nx/2),zMid=Math.floor(nz/2);
+  /* doorSide: 0 = -z, 1 = +z, 2 = -x, 3 = +x wall. */
+  const doorAlongX=doorSide<2,doorCenter=Math.floor((doorAlongX?nx:nz)/2),doorHalf=3;
+  const isDoorWall=(x,z)=>doorSide===0?z===0:doorSide===1?z===nz-1:doorSide===2?x===0:x===nx-1;
+  return (lx,ly,lz,x,y,z)=>{
+    if(y<wallRows){
+      const onWall=x===0||x===nx-1||z===0||z===nz-1;
+      if(!onWall){
+        /* Ground floor, storey floors and the ceiling under the roof. */
+        if(y===0||y%storey===0||y===wallRows-1){
+          if(y===wallRows-1&&((ridgeAlongX?x:z)%4===0))return joist;
+          return plank[(((ridgeAlongX?z:x)>>1)+(voxelHash(x,y,z)<0.2?1:0))%plank.length];
+        }
+        /* A plaster partition splits each storey into two rooms. */
+        if(x===partitionX&&!(Math.abs(z-zMid)<=2&&y%storey<=8))return pickTone(plaster,x,y,z);
+        return 0;
+      }
+      const frontBack=z===0||z===nz-1;
+      const a=frontBack?x:z,extent=frontBack?nx:nz;
+      const corner=a===0||a===extent-1;
+      const band=y%storey,level=(y/storey)|0;
+      /* Front doorway on the ground floor, facing the middle of the map. */
+      const doorWall=isDoorWall(x,z),doorA=doorAlongX?x:z;
+      if(doorWall&&level===0&&Math.abs(doorA-doorCenter)<=doorHalf&&y<10){
+        if(Math.abs(doorA-doorCenter)===doorHalf||y===9)return doorFrame;
+        if(y>=1)return 0;
+      }
+      if(y<2)return pickTone(footing,x,y,z);
+      if(corner)return quoin[((y>>1)&1)];
+      const layout=frontBack?layoutX:layoutZ;
+      const local=a-layout.start;
+      if(y<wallRows-2&&band>=4&&band<=9&&local>=0&&local<layout.used&&(local%layout.P)<layout.W&&
+         !(doorWall&&level===0&&Math.abs(doorA-doorCenter)<=doorHalf+2)){
+        const col=local%layout.P;
+        if(col===0||col===layout.W-1||band===4||band===9)return frame;
+        return glass;
+      }
+      if(stone){
+        const row=y>>1,block=Math.floor((a+(row&1)*1.5)/3);
+        return wall[(voxelHash(block,row,frontBack?z:x+977)*wall.length)|0];
+      }
+      const brick=(a+(y&1))>>1;
+      return wall[(voxelHash(brick,y,frontBack?z:x+977)*wall.length)|0];
+    }
+    const k=y-wallRows;
+    const s=ridgeAlongX?z:x,along=ridgeAlongX?x:z;
+    /* Chimney stack rises through the roof near one gable. */
+    if(along>=chimneyA&&along<=chimneyA+1&&s>=chimneyB&&s<=chimneyB+1&&k<=roofRows+1)
+      return chimney[(k>>1)&1];
+    if(k>=roofRows)return 0;
+    const inner=Math.min(s,span-1-s);
+    const gable=along===0||along===length-1;
+    if(gable&&inner>=k)return wall[(voxelHash(along,y,s)*wall.length)|0];
+    if(inner===k||inner===k+1){
+      if(span-1-2*k<=1)return ridge;
+      return tile[(k+(voxelHash(along>>1,k,s)<0.25?1:0))%tile.length];
+    }
+    return 0;
+  };
+}
+function makeDestructibleHouse(x,z,w,d,h,mat,sillYs){
+  const dObj=makeDestructible(w,h,d,x,h/2,z,mat,{hp:150,climb:true,voxelOnly:true});
+  const nx=Math.round(w/HOUSE_VOXEL),nz=Math.round(d/HOUSE_VOXEL);
+  const wallRows=Math.round(h/HOUSE_VOXEL);
+  const roofRows=Math.ceil((nx>=nz?nz:nx)/2)+4;
+  const totalH=(wallRows+roofRows)*HOUSE_VOXEL;
+  registerVoxelBuilding(dObj,x,z,w,d,totalH,mat,{
+    y:totalH*0.5,voxelSize:HOUSE_VOXEL,materialKind:'masonry',
+    materialAt:houseMaterialAt(nx,nz,wallRows,mat.color.getHex(),mat===M.stone,
+      Math.abs(z)>=Math.abs(x)?(z<0?1:0):(x<0?3:2))
+  });
   return dObj;
+}
+
+/* Curtain-wall tower tier: concrete columns every 3 m, spandrel bands at
+   each floor, mullioned glass, concrete slabs and a hollow reinforced core. */
+function towerMaterialAt(nx,ny,nz,hex){
+  const glass=voxelTones('glass',new THREE.Color(0x86bcd2).lerp(new THREE.Color(hex),0.25).getHex(),2,0.05);
+  const spandrel=voxelTones('concrete',hex,3,0.07);
+  const column=voxelTones('concrete',new THREE.Color(hex).multiplyScalar(0.78).getHex(),2,0.04);
+  const slab=voxelTones('concrete',0x8a8984,2,0.05);
+  const core=voxelPhysics.material('heavy',0x707274);
+  const mullion=voxelPhysics.material('metal',0x353b41);
+  const floor=7,bay=6;
+  const cx=nx/2,cz=nz/2,coreHalf=Math.max(2,Math.min(4,Math.floor(Math.min(nx,nz)/8)));
+  return (lx,ly,lz,x,y,z)=>{
+    const onWall=x===0||x===nx-1||z===0||z===nz-1;
+    const band=y%floor;
+    if(band===0||y===ny-1)return onWall?pickTone(spandrel,x,y,z):pickTone(slab,x,y,z);
+    if(!onWall){
+      const dx=Math.abs(x+0.5-cx),dz=Math.abs(z+0.5-cz);
+      if(dx<=coreHalf&&dz<=coreHalf&&(dx>coreHalf-1||dz>coreHalf-1)){
+        /* A doorway into the core on every floor. */
+        if(z<cz&&dz>coreHalf-1&&dx<1.5&&band<=4)return 0;
+        return core;
+      }
+      if(x%(bay*2)===bay&&z%(bay*2)===bay)return column[0];
+      return 0;
+    }
+    const a=(z===0||z===nz-1)?x:z,extent=(z===0||z===nz-1)?nx:nz;
+    if(a===0||a===extent-1||a%bay===0)return pickTone(column,x,y,z);
+    if(band===floor-1)return pickTone(spandrel,x,y,z);
+    if(a%bay===3)return mullion;
+    return glass[(voxelHash(a>>1,y,(z===0||z===nz-1)?z:x)*glass.length)|0];
+  };
+}
+
+/* Wooden crate: dark frame on every edge, plank faces, solid core. */
+function crateMaterialAt(n){
+  const plank=voxelTones('wood',0x9a7448,3,0.1);
+  const frame=voxelPhysics.material('wood',0x5d4429);
+  return (lx,ly,lz,x,y,z)=>{
+    const ex=x===0||x===n-1,ey=y===0||y===n-1,ez=z===0||z===n-1;
+    if((ex&&ey)||(ey&&ez)||(ex&&ez))return frame;
+    return plank[((ey?x:y)>>1)%plank.length];
+  };
 }
 
 function addWindowStrip(cx,cz,w,d,y,count,alongX,owner){
@@ -106,15 +241,17 @@ function addBox(w,h,d,x,y,z,mat,opt){
     const structuralPlate=w>=4&&d>=4&&h>=0.25;
     const maxDim=Math.max(w,h,d),minDim=Math.min(w,h,d);
     const voxelSize=opt.voxelSize||(
-      roomScale?(mat===M.glass?0.52:0.68):
-      structuralPlate?0.38:
-      maxDim<=1.5?Math.max(0.16,Math.min(0.23,minDim/5)):0.28
+      roomScale||structuralPlate?HOUSE_VOXEL:
+      maxDim<=1.5?Math.max(0.12,Math.min(0.2,minDim/6)):HOUSE_VOXEL
     );
     const bottom=y-h*0.5;
     const materialKind=mat===M.glass?'glass':
       (mat===M.wood||mat===M.woodDark?'wood':'masonry');
+    const crate=!opt.voxelMaterialAt&&materialKind==='wood'&&Math.abs(w-h)<1e-6&&Math.abs(w-d)<1e-6&&maxDim<=1.5;
     registerVoxelBuilding(dObj,x,z,w,d,h,mat,{
       y,shape:roomScale?'shell':'solid',voxelSize,materialKind,
+      materialAt:opt.voxelMaterialAt?opt.voxelMaterialAt(voxelSize):
+        (crate?crateMaterialAt(Math.max(1,Math.round(w/voxelSize))):undefined),
       cellType:materialKind==='glass'?4:(materialKind==='wood'?3:1),
       strength:opt.voxelStrength,
       anchorBase:opt.anchorBase===undefined?bottom<=0.1:opt.anchorBase,
@@ -166,7 +303,9 @@ function skyscraper(name,x,z,material,profile){
     const dObj=addBox(tier.w,tier.h,tier.d,x,baseY+tier.h*0.5,z,tierMaterial,{
       destructible:true,voxelOnly:true,collide:true,climb:true,
       hp:Math.max(320,Math.round(tier.h*18)),
-      voxelSize:tier.voxelSize||1.58,
+      voxelSize:TOWER_VOXEL,
+      voxelMaterialAt:vs=>towerMaterialAt(Math.round(tier.w/vs),Math.round(tier.h/vs),
+        Math.round(tier.d/vs),tierMaterial.color.getHex()),
       voxelStrength:tier.strength||520,
       anchorBase:i===0,
       fractureKind:'masonry'
@@ -361,6 +500,159 @@ function stall(x,z){
   });
 }
 stall(-3,13);stall(3,16);stall(-20,5);stall(25,25);
+
+/* ---------------------------------------------------------------------
+   Loose props: furniture, explosive barrels and propane tanks start as
+   resting voxel bodies, so they can be shoved, thrown by blast waves and
+   fall when the floor under them gives way. Trees are anchored. */
+const PROP_VOXEL=0.125;
+function voxelProp(x,y,z,w,h,d,vs,materialAt,options){
+  options=options||{};
+  const dObj=makeDestructible(w,h,d,x,y+h/2,z,M.wood,{hp:40,climb:false,voxelOnly:true});
+  registerVoxelBuilding(dObj,x,z,w,d,h,M.wood,{y:y+h/2+0.004,voxelSize:vs,
+    materialAt,anchorBase:false,simulateLoads:false,climb:false,dynamic:true,
+    explosive:options.explosive});
+  return dObj;
+}
+const woodLight=voxelTones('wood',0xa98250,2,0.06),woodDarkTone=voxelTones('wood',0x5b4128,2,0.05);
+const fabricTones=[0x9c3d36,0x3f5f8c,0x5c7f43,0xc8a24a,0x6e4a7e].map(c=>voxelTones('fabric',c,2,0.08));
+function tableAt(nx,ny,nz){
+  return (lx,ly,lz,x,y,z)=>{
+    if(y===ny-1)return pickTone(woodLight,x,y,z);
+    if((x===0||x===nx-1)&&(z===0||z===nz-1))return woodDarkTone[0];
+    return 0;
+  };
+}
+function chairAt(nx,ny,nz,fabric){
+  const seat=Math.floor(ny*0.45);
+  return (lx,ly,lz,x,y,z)=>{
+    if(y===seat)return pickTone(fabric,x,y,z);
+    if(y>seat&&z===nz-1)return woodDarkTone[1];
+    if(y<seat&&(x===0||x===nx-1)&&(z===0||z===nz-1))return woodDarkTone[0];
+    return 0;
+  };
+}
+function bedAt(nx,ny,nz,fabric){
+  const white=voxelPhysics.material('fabric',0xe9e4da);
+  return (lx,ly,lz,x,y,z)=>{
+    if(y<=1)return woodDarkTone[(x+z)&1];
+    if(y===2)return white;
+    if(y===3)return z<3?(x>0&&x<nx-1?white:0):pickTone(fabric,x,y,z);
+    return 0;
+  };
+}
+function shelfAt(nx,ny,nz){
+  return (lx,ly,lz,x,y,z)=>{
+    if(z===nz-1||x===0||x===nx-1||y%4===0)return pickTone(woodDarkTone,x,y,z);
+    if(voxelHash(x*3,y,z)<0.72)return pickTone(fabricTones[(voxelHash(x,y>>2,7)*fabricTones.length)|0],x,y,z);
+    return 0;
+  };
+}
+function sofaAt(nx,ny,nz,fabric){
+  return (lx,ly,lz,x,y,z)=>{
+    if(y<3||z>=nz-2||((x<2||x>=nx-2)&&y<5))return pickTone(fabric,x,y,z);
+    return 0;
+  };
+}
+function applianceAt(nx,ny,nz,hex,seamY){
+  const body=voxelTones('metal',hex,2,0.04),seam=voxelPhysics.material('metal',0x2b2f33);
+  return (lx,ly,lz,x,y,z)=>(seamY&&y===seamY&&z===0)||(z===0&&x===nx-2&&y>2&&y<ny-2)?seam:pickTone(body,x,y,z);
+}
+function cylinderAt(nx,ny,nz,shell,stripe,cap,rounded){
+  const r=Math.min(nx,nz)*0.5;
+  return (lx,ly,lz,x,y,z)=>{
+    const dx=x+0.5-nx*0.5,dz=z+0.5-nz*0.5;
+    let rr=r;
+    if(rounded&&y>=ny-3)rr=r*(1-(y-(ny-4))*0.22);
+    if(dx*dx+dz*dz>rr*rr)return 0;
+    if(cap&&(y===0||y===ny-1))return cap;
+    if(stripe&&(y===2||y===ny-3))return stripe;
+    return shell;
+  };
+}
+/* Furnish each storey of a house: a dining room and a kitchen on the ground
+   floor, a bedroom and a lounge above. Pieces are packed along the wall
+   opposite the door, so nothing overlaps or blocks the entrance. */
+function furnishHouse(cx,cz,w,d,h,doorSide,seed){
+  const storeys=Math.max(1,Math.floor(Math.round(h/HOUSE_VOXEL)/12));
+  const x0=cx-w/2+0.25,x1=cx+w/2-0.25,z0=cz-d/2+0.25,z1=cz+d/2-0.25,xm=cx;
+  const backZ=doorSide===0?z1:z0,inward=doorSide===0?-1:1;
+  const fabric=fabricTones[seed%fabricTones.length],fabric2=fabricTones[(seed+2)%fabricTones.length];
+  const rooms=[[x0+0.15,xm-0.25],[xm+0.25,x1-0.15]];
+  if(doorSide===2)rooms[0][0]=x0+1.8;
+  if(doorSide===3)rooms[1][1]=x1-1.8;
+  const wallZ=depth=>backZ+inward*(depth/2+0.06);
+  const pack=(room,y,items)=>{
+    let cursor=room[0];
+    for(const it of items){
+      if(cursor+it.w>room[1])break;
+      const z=it.centre?(z0+z1)/2+inward*0.3:wallZ(it.d);
+      voxelProp(cursor+it.w/2,y,z,it.w,it.h,it.d,PROP_VOXEL,it.at);
+      cursor+=it.w+0.15;
+    }
+  };
+  for(let k=0;k<storeys;k++){
+    const y=k*3+0.25;
+    if(k===0){
+      pack(rooms[0],y,[{w:1,h:1.75,d:0.375,at:shelfAt(8,14,3)},
+        {w:1.5,h:0.75,d:0.875,centre:true,at:tableAt(12,6,7)},
+        {w:0.5,h:0.875,d:0.5,centre:true,at:chairAt(4,7,4,fabric)}]);
+      pack(rooms[1],y,[{w:0.75,h:0.875,d:0.75,at:applianceAt(6,7,6,0x3b3f44,0)},
+        {w:0.75,h:1.75,d:0.75,at:applianceAt(6,14,6,0xdfe3e4,9)},
+        {w:0.5,h:0.875,d:0.5,centre:true,at:chairAt(4,7,4,fabric)}]);
+    }else{
+      pack(rooms[0],y,[{w:1.25,h:0.5,d:2,at:bedAt(10,4,16,fabric2)},
+        {w:0.5,h:0.625,d:0.5,at:tableAt(4,5,4)}]);
+      pack(rooms[1],y,[{w:2,h:0.875,d:0.875,at:sofaAt(16,7,7,fabric)},
+        {w:1,h:0.5,d:0.625,centre:true,at:tableAt(8,4,5)}]);
+    }
+  }
+}
+[[houseA,-13,-6,8,6,7],[houseB,11,-9,10,8,9],[houseC,35,5,9,7,8],[houseD,-30,-8,10,7,9],
+ [houseE,0,38,8,8,7],[houseF,18,-30,11,7,10]].forEach(([house,x,z,w,d,h],n)=>{
+  furnishHouse(x,z,w,d,h,Math.abs(z)>=Math.abs(x)?(z<0?1:0):(x<0?3:2),n);
+});
+
+/* Explosives: red fuel barrels and propane tanks. Any round that reaches
+   one ruptures it; fire cooks it off; a hard landing sets it off; and each
+   detonation can chain into its neighbours. */
+const barrelRed=voxelPhysics.material('metal',0xa8261e),barrelStripe=voxelPhysics.material('metal',0xe0b232),
+  barrelCap=voxelPhysics.material('metal',0x5a1712);
+const propaneShell=voxelPhysics.material('metal',0xe6e3dc),propaneCap=voxelPhysics.material('metal',0x5c6268);
+function explosiveBarrel(x,z,y){
+  return voxelProp(x,y||0,z,0.6,0.9,0.6,0.1,cylinderAt(6,9,6,barrelRed,barrelStripe,barrelCap,false),
+    {explosive:{radius:2.8,power:1.1,impulse:1.3,fire:0.75}});
+}
+function propaneTank(x,z){
+  return voxelProp(x,0,z,0.5,1.3,0.5,0.1,cylinderAt(5,13,5,propaneShell,null,propaneCap,true),
+    {explosive:{radius:3.4,power:1.2,impulse:1.6,fire:0.85}});
+}
+for(const [x,z] of [[-17.6,-2.3],[-17.6,-1.6],[-16.9,-2],[16.8,-4.3],[16.9,-3.6],[-24.3,-3.8],
+  [-26,53],[-25.3,53.4],[25,49],[25.6,49.5],[-45.1,-43],[-44.4,-43.4],[50,-45],[50.6,-44.4],
+  [57,45],[-55,47]])explosiveBarrel(x,z);
+for(const [x,z] of [[0.6,12.4],[-7.6,6.9],[23.6,16.4],[31,-2],[-29,-13]])propaneTank(x,z);
+
+/* Trees: a timber trunk under a foliage crown; leaves shred and burn fast. */
+const barkTones=voxelTones('wood',0x5a4027,2,0.08),leafTones=voxelTones('foliage',0x3f7a34,4,0.16);
+function tree(x,z,height,crown){
+  const vs=0.2,w=crown*2+0.4,h=height+crown*0.9;
+  const nx=Math.round(w/vs),ny=Math.round(h/vs);
+  const crownY=height-crown*0.15;
+  const dObj=makeDestructible(w,h,w,x,h/2,z,M.wood,{hp:40,climb:false,voxelOnly:true});
+  registerVoxelBuilding(dObj,x,z,w,w,h,M.wood,{y:h/2,voxelSize:vs,anchorBase:true,simulateLoads:false,climb:false,
+    materialAt:(lx,ly,lz,ix,iy,iz)=>{
+      const py=ly+h/2;
+      const r=Math.hypot(lx,lz);
+      if(py<crownY+0.3&&r<0.24+Math.max(0,0.5-py)*0.15)return pickTone(barkTones,ix,iy,iz);
+      const cy=py-crownY,blob=Math.hypot(lx,cy*1.15,lz);
+      const lumpy=crown*(0.82+0.3*voxelHash(ix>>1,iy>>1,iz>>1));
+      if(blob<lumpy&&py>crownY-crown*0.55)return voxelHash(ix,iy,iz)<0.9?pickTone(leafTones,ix,iy,iz):0;
+      return 0;
+    }});
+  return dObj;
+}
+for(const [x,z,hh,c] of [[-8,-21,3.6,1.7],[28,13,3.2,1.5],[-24,34,4,1.9],[8,31,3.4,1.6],
+  [42,-18,3.8,1.8],[-39,-15,3.4,1.6],[34,45,4.2,2],[-12,-31,3.6,1.7]])tree(x,z,hh,c);
 
 const enemies=[];
 const actorVoxelGeometry=new THREE.BoxGeometry(1,1,1);
@@ -582,3 +874,6 @@ function rebuildProxyLists(){
   proxyByMesh.clear();
   for(const pr of proxies)proxyByMesh.set(pr.mesh,pr);
 }
+
+/* Let loose props come to rest and size floors for what they carry. */
+voxelPhysics.settleWorld(0.75);

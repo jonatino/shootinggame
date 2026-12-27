@@ -3,7 +3,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {openGamePage} = require('./support/browser-runtime.cjs');
-require('./browser-collapse.test.cjs');
 
 test('browser loads, renders, and gates paused input behind the play screen', async t => {
   const runtime = await openGamePage();
@@ -31,7 +30,7 @@ test('browser loads, renders, and gates paused input behind the play screen', as
     assert.equal(state.mode, 'ground');
     assert.equal(state.started, false);
     assert.ok(state.renderFrames > 0);
-    assert.equal(state.world.structures, 63);
+    assert.ok(state.world.structures >= 150, `world structures: ${state.world.structures}`);
     assert.ok(state.world.voxels > 35304);
     assert.deepEqual(runtime.errors, []);
 

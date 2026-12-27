@@ -29,9 +29,10 @@ const {openGamePage}=require('./support/browser-runtime.cjs');
       for(const id of ['start','load'])document.getElementById(id).style.display='none';
       const st=voxelPhysics.structures.find(s=>s.mesh.name==='Northwest Spire tier 1');
       const footings=[];
-      for(let a=0;a<st.activeN;a++){
-        const i=st.activeIdx[a],y=Math.floor(i/(st.nx*st.nz));if(y!==4)continue;
-        footings.push(V(st.origin.x+(i%st.nx+0.5)*st.sx,st.origin.y+(y+0.5)*st.sy,
+      const footingY=Math.max(1,Math.round(2/st.sy));
+      for(let i=footingY*st.nx*st.nz;i<(footingY+1)*st.nx*st.nz;i++){
+        if(!st.alive[i])continue;
+        footings.push(V(st.origin.x+(i%st.nx+0.5)*st.sx,st.origin.y+(footingY+0.5)*st.sy,
           st.origin.z+(Math.floor(i/st.nx)%st.nz+0.5)*st.sz));
       }
       // Cook a damaged scene before timing input/rendering. No native mouse APIs.

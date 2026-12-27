@@ -4,6 +4,31 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {createRuntime}=require('../support/game-runtime.cjs');
 
+test('jumps keep their climbing reach with a brisk rise and landing at different tick rates',()=>{
+  for(const rate of [30,60,120,144]){
+    const runtime=createRuntime({seed:705});
+    const result=runtime.json(`(()=>{
+      const dt=1/${rate};
+      player.jumpBuffer=0.14;__stepGround(1,[0,0,0],{dt});
+      let peak=0,apexTime=0,landingTime=null;
+      for(let tick=1;tick<=${rate*2};tick++){
+        __stepGround(1,[0,0,0],{dt});
+        if(player.pos.y>peak){peak=player.pos.y;apexTime=tick*dt;}
+        if(player.onGround){landingTime=tick*dt;break;}
+      }
+      return {peak,apexTime,landingTime,state:__playerState()};
+    })()`);
+    assert.ok(result.peak>1.28&&result.peak<=1.31,
+      `${rate} Hz jump lost its reach: ${result.peak}`);
+    assert.ok(result.apexTime>=0.3&&result.apexTime<=0.36,
+      `${rate} Hz rise is too floaty: ${result.apexTime}`);
+    assert.ok(result.landingTime>=0.62&&result.landingTime<=0.71,
+      `${rate} Hz jump takes too long to land: ${result.landingTime}`);
+    assert.deepEqual(result.state.pos,[0,0,0]);
+    assert.equal(result.state.vel[1],0);
+  }
+});
+
 test('a jump stops under a thin ceiling without sideways ejection',()=>{
   const runtime=createRuntime({seed:701});
   const result=runtime.json(`(()=>{

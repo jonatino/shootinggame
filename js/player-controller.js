@@ -14,8 +14,12 @@ const player={pos:V(8,0,16),vel:V(),mode:'ground',hold:-1,
   cool:0,grace:0,jumpGrace:0,jumpBuffer:0,onGround:true,heading:Math.PI,
   hp:100,respawnShield:0};
 const PLAYER_HEIGHT=1.7,PLAYER_RADIUS=0.32;
+/* A brisk player-only arc keeps the existing ledge reach while getting back
+   to the ground in about 0.66 seconds. World debris and projectiles retain
+   their shared ballistic gravity. */
+const PLAYER_GRAVITY=24;
 const PLAYER_JUMP_HEIGHT=1.3;
-const PLAYER_JUMP_SPEED=Math.sqrt(2*WORLD_GRAVITY*PLAYER_JUMP_HEIGHT);
+const PLAYER_JUMP_SPEED=Math.sqrt(2*PLAYER_GRAVITY*PLAYER_JUMP_HEIGHT);
 const playerCollisionBefore=V(),playerCollisionCorrection=V(),playerCollisionNormal=V();
 const playerStepIntended=V(),playerStepBlocked=V(),playerStepCandidate=V(),playerStepVelocity=V();
 const PLAYER_STEP_HEIGHT=0.42,PLAYER_STEP_MIN_RISE=0.035;
@@ -37,7 +41,8 @@ const weaponRecoilProfiles={
   RIFLE:{load:0.24,pitch:0.032,roll:0.011},
   SHOTGUN:{load:0.7,pitch:0.105,roll:0.032},
   RPG:{load:0.95,pitch:0.16,roll:0.05},
-  CANNON:{load:0.18,pitch:0.022,roll:0.009}
+  CANNON:{load:0.18,pitch:0.022,roll:0.009},
+  CHARGES:{load:0.05,pitch:0.01,roll:0.004}
 };
 let weaponRecoilKick=0,weaponRecoilPitch=0,weaponRecoilRoll=0;
 /* reusable vectors to avoid per-frame allocation in updateCam */
@@ -89,6 +94,8 @@ addEventListener('keydown',e=>{
   if(!started)return;
   keys[code]=true;
   if(code==='Space')e.preventDefault();
+  if(typeof interactVehicle==='function'&&code==='KeyE'&&!e.repeat&&interactVehicle())return;
+  if(player.mode==='vehicle')return;
   const inputNow=performance.now();
   const shiftCode=code==='ShiftLeft'||code==='ShiftRight';
   if(shiftCode)shiftIntentUntil=inputNow+0.28*1000;
@@ -145,6 +152,8 @@ addEventListener('keydown',e=>{
     if(code==='Digit3')setWeapon('shotgun');
     if(code==='Digit4')setWeapon('rpg');
     if(code==='Digit5')setWeapon('cannon');
+    if(code==='Digit6')setWeapon('charge');
+    if(code==='KeyF'&&typeof detonateCharges==='function')detonateCharges();
     if(code==='KeyE')tryPickup();
   }
 });
@@ -324,6 +333,7 @@ function tryPickup(){
 }
 
 function respawnPlayer(){
+  if(typeof drivenVehicle!=='undefined')drivenVehicle=null;
   clearGameInput();
   player.hp=100;player.respawnShield=1.5;
   player.pos.set(8,0,16);player.vel.set(0,0,0);
@@ -705,11 +715,20 @@ function updateCameraFade(meshes){
   if(unchanged)for(let i=0;i<next.length;i++)if(next[i]!==cameraFadeMeshes[i]){unchanged=false;break;}
   if(unchanged)return;
   for(const state of cameraFadeStates){
+    if(state.voxelBody){voxelPhysics.setBodyFaded(state.voxelBody,false);continue;}
     state.mesh.material=state.material;
     state.material.needsUpdate=true;
   }
   cameraFadeStates.length=0;cameraFadeMeshes.length=0;cameraFadeMesh=null;
   for(const mesh of next){
+    /* Voxel bodies render as chunk meshes under an invisible ray proxy;
+       the engine swaps those chunks to its shared faded material. */
+    const voxelBody=mesh&&mesh.userData&&mesh.userData.voxelBody;
+    if(voxelBody&&cameraFadeMeshes.indexOf(mesh)<0){
+      voxelPhysics.setBodyFaded(voxelBody,true);
+      cameraFadeStates.push({voxelBody,mesh});cameraFadeMeshes.push(mesh);
+      continue;
+    }
     if(!mesh||!mesh.material||Array.isArray(mesh.material)||cameraFadeMeshes.indexOf(mesh)>=0)continue;
     const material=mesh.material;
     let state=cameraFadeCache.get(mesh);
@@ -2544,7 +2563,7 @@ function groundStep(dt,dir){
      freshly settled shard before resolveColliders had a chance to react;
      micro-steps keep the same cheap collision model while making contact
      continuous at sprint speed. */
-  const travel=player.vel.length()*dt+0.5*WORLD_GRAVITY*dt*dt;
+  const travel=player.vel.length()*dt+0.5*PLAYER_GRAVITY*dt*dt;
   const motionSteps=Math.max(1,Math.min(32,Math.ceil(travel/0.14)));
   const motionDt=dt/motionSteps;
   let stepTestedThisFrame=false;
@@ -2555,8 +2574,8 @@ function groundStep(dt,dir){
     playerStepIntended.z+=player.vel.z*motionDt;
     playerStepVelocity.copy(player.vel);
     player.pos.x+=player.vel.x*motionDt;
-    player.pos.y+=player.vel.y*motionDt-0.5*WORLD_GRAVITY*motionDt*motionDt;
-    player.vel.y-=WORLD_GRAVITY*motionDt;
+    player.pos.y+=player.vel.y*motionDt-0.5*PLAYER_GRAVITY*motionDt*motionDt;
+    player.vel.y-=PLAYER_GRAVITY*motionDt;
     player.pos.z+=player.vel.z*motionDt;
     resolvePlayerCeiling(playerCollisionBefore.y);
     /* Resolve a crossed support before side contacts can eject the falling

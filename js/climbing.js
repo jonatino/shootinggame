@@ -115,8 +115,8 @@ function mantleHitHasOpenColumn(hit){
   const mesh=hit&&hit.object,ud=mesh&&mesh.userData;
   let st=ud&&ud.voxelStructure,cell=-1;
   if(st){
-    if(hit.instanceId===undefined||hit.instanceId<0)return false;
-    cell=st.instanceToCell[hit.instanceId];
+    cell=hit.voxelIndex!==undefined?hit.voxelIndex:-1;
+    if(cell<0)return false;
   }else{
     const root=ud&&ud.surfaceRoot||mesh,rootData=root&&root.userData;
     /* An attached fracture-cell proxy still describes its original grid

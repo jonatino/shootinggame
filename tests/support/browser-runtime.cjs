@@ -10,8 +10,21 @@ const browserCandidates = [
   process.env.GAME_TEST_BROWSER,
   'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+  '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
+  '/usr/bin/brave',
+  '/usr/bin/microsoft-edge',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 ].filter(Boolean);
+
+/* Headless Chromium otherwise draws WebGL with SwiftShader on the CPU, where a
+   full-world frame or screenshot costs about a second. Use the GPU when one
+   exists; SwiftShader remains the fallback. GAME_TEST_GPU=0 forces software. */
+const browserArgs = process.env.GAME_TEST_GPU === '0' ? ['--disable-gpu'] :
+  ['--enable-gpu', '--enable-unsafe-swiftshader'];
 
 function findBrowserExecutable() {
   const executable = browserCandidates.find(candidate => fs.existsSync(candidate));
@@ -27,7 +40,8 @@ async function openGamePage({seed,voxelSourcePath,gameLoopSourcePath,scriptSourc
   try {
     browser = await chromium.launch({
       executablePath: findBrowserExecutable(),
-      headless: true
+      headless: true,
+      args: browserArgs
     });
     const context = await browser.newContext({viewport: {width: 480, height: 270}});
     /* This applies to every page/frame and every navigation, before game code.

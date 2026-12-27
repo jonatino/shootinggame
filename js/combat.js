@@ -1,19 +1,33 @@
 /* Weapons, projectiles, explosions, and structural damage. Loaded in order from index.html. */
+/* Every weapon is also a voxel tool. `power` is the hardest material it can
+   remove outright (glass 0.03, wood 0.2, brick 0.46, concrete 0.6, metal 0.84);
+   harder voxels inside the bore accumulate chip damage instead. */
 const WEAPONS={
-  pistol:{name:'PISTOL',dmg:22,rof:0.16,spread:0},
-  rifle:{name:'RIFLE',dmg:14,rof:0.09,spread:0},
-  shotgun:{name:'SHOTGUN',dmg:9,rof:0.55,spread:0.08,pellets:7},
+  pistol:{name:'PISTOL',dmg:22,rof:0.16,spread:0,
+    voxel:{power:0.27,radius:0.07,length:0.3,maxVoxels:3,impulse:35}},
+  rifle:{name:'RIFLE',dmg:14,rof:0.09,spread:0,
+    voxel:{power:0.34,radius:0.08,length:0.5,maxVoxels:4,impulse:45}},
+  shotgun:{name:'SHOTGUN',dmg:9,rof:0.55,spread:0.08,pellets:7,
+    voxel:{power:0.31,radius:0.1,length:0.28,maxVoxels:3,impulse:42}},
   /* The slot-four launcher is intentionally absurd: full-strength rockets at
      an automatic-rifle cadence. The renderer/physics side keeps a separate
      live-projectile cap so holding the trigger into open sky stays bounded. */
+  /* Plant sticky cutting charges on any surface, then detonate them in
+     sequence with F. Each charge cuts heavy concrete and steel. */
+  charge:{name:'CHARGES',displayName:'DEMOLITION CHARGES',dmg:0,rof:0.22,spread:0,plant:true,
+    blast:{radius:1.5,power:1.45,impulse:0.8,fire:0.15,debrisBudget:120}},
   rpg:{name:'RPG',displayName:'MACHINE RPG',dmg:250,rof:0.075,
-    spread:0,projectile:'rocket',automatic:true},
+    spread:0,projectile:'rocket',automatic:true,
+    blast:{radius:2.5,power:1.05,impulse:1,fire:0.35}},
   cannon:{name:'CANNON',displayName:'A-10 20MM CANNON',
     dmg:110,rof:0.028,spread:0.003,automatic:true,
     structuralPower:2.65,structureDamage:12,cellDamage:12,cellThreshold:4.2,
     structurePenetration:3.2,structureRadius:0.66,structureCells:8,
     debrisKick:4.8,impactForce:15,tracerScale:1.55,
-    impactColor:0xffb34d}
+    impactColor:0xffb34d,
+    /* 20 mm high-explosive incendiary: a deep bore plus a small burst. */
+    voxel:{power:0.8,radius:0.24,length:1.3,maxVoxels:30,impulse:300,debris:5},
+    burst:{radius:0.7,power:0.72,impulse:0.2,fire:0.04,scorch:true}}
 };
 const playerWpn={cur:'cannon',cooldown:0,shotSerial:0};
 const weaponShotSounds={
@@ -106,22 +120,9 @@ function updateRockets(dt){
     r.mesh.quaternion.setFromUnitVectors(UP,r.dir);
     r.trailTimer-=dt;
     if(r.trailTimer<=0){
-      r.trailTimer=0.06;
-      const smoke=makeParticleMesh(geoSmoke,'smoke',0xb8b8b8);
-      smoke.position.copy(r.pos);
-      smoke.userData.life=0.9;
-      smoke.userData.lifeMax=0.9;
-      smoke.userData.vel=V(rand(-0.5,0.5),1+rand(0,0.6),rand(-0.5,0.5));
-      scene.add(smoke);
-      addParticle(smoke);
-      if(Math.random()<0.4){
-        const fire=makeParticleMesh(geoFire,'fire',0xff8030);
-        fire.position.copy(r.pos);
-        fire.userData.life=0.2;fire.userData.lifeMax=0.2;
-        fire.userData.vel=V(0,0,0);
-        scene.add(fire);
-        addParticle(fire);
-      }
+      r.trailTimer=0.03;
+      voxelPhysics.emitSmoke(r.pos.x,r.pos.y,r.pos.z,0.35,false,0.38);
+      if(Math.random()<0.6)voxelPhysics.emitFlame(r.pos.x,r.pos.y,r.pos.z,0.32);
     }
     let hit=false,hitPoint=null;
     rocketTravel.subVectors(r.pos,rocketPrev);
@@ -138,6 +139,8 @@ function updateRockets(dt){
     if(!hit&&r.pos.y<0.1){hit=true;hitPoint=r.pos.clone();}
     if(hit){
       scene.remove(r.mesh);
+      /* Detonate just inside the struck surface so the crater bites in. */
+      if(r.pos.y>=0.1)hitPoint.addScaledVector(rocketAxis,0.18);
       explode(hitPoint);
       rockets.splice(i,1);
     }else if(r.life<=0){
@@ -367,9 +370,11 @@ function fireRocket(start,dir){
   });
 }
 
-function explode(epicenter){
+function explode(epicenter,blastProfile){
   Sfx.explosion();
-  const R=RPG_BLAST_RADIUS;
+  const blast=blastProfile||WEAPONS.rpg.blast;
+  /* Character damage and cover scale with the blast radius. */
+  const R=RPG_BLAST_RADIUS*Math.max(0.5,(blast.radius||2.5)/2.5);
   /* Cover is sampled before this explosion removes it. The same rule applies
      to enemies and the player, including a wall destroyed by this very hit. */
   const playerExposure=blastExposureToPlayer(epicenter);
@@ -392,41 +397,19 @@ function explode(epicenter){
       event.blastForce=Math.max(event.blastForce,12*falloff);
     }
   }
-  /* Previously settled rubble can be disturbed by a later blast. This keeps
-     the scene interactive after the first collapse without simulating every
-     piece forever. */
   applyBlastToActiveDebris(epicenter,10);
-  voxelPhysics.blastChunks(epicenter,10);
-  voxelPhysics.blastDebris(epicenter,10);
+  /* The voxel world handles the crater, scorching, fire, pressure impulse on
+     every loose body, debris and the smoke column in one call. */
+  voxelPhysics.explode(epicenter,blast);
   for(const d of destructibles){
-    /* A fractured structure remains addressable: later blasts can punch the
-       standing section apart even after its original root mesh is gone. */
-    if(!d.voxelManaged&&!d.alive&&!d.fragmented&&!d.fracturePrepared)continue;
-    if(d.voxelManaged&&(!d.voxelStructure||!d.voxelStructure.activeN))continue;
-    /* A blast affects the nearest surface, not only the object's centre. */
+    if(d.voxelManaged)continue;
+    if(!d.alive&&!d.fragmented&&!d.fracturePrepared)continue;
     const dist=destructibleBlastDistance(d,epicenter);
     if(dist>R)continue;
-    const falloff=1-dist/R;
-    const exposedFalloff=falloff*blastExposure(epicenter,d);
-    /* Voxel damage is already visible as removed cells and exposed edges.
-       The old flat fracture decal has no surface to remain attached to once
-       cells detach, so on voxel structures it appears to float in mid-air. */
-    if(!d.voxelManaged&&exposedFalloff>0.18){
-      blastMarkNormal.copy(blastRayDir).negate();
-      if(blastMarkNormal.lengthSq()<0.01)blastMarkNormal.copy(UP);
-      spawnStructuralMark(epicenter,blastMarkNormal,
-        Math.min(0.38,0.12+exposedFalloff*0.18));
-    }
+    const exposedFalloff=(1-dist/R)*blastExposure(epicenter,d);
     if(!d.destroyed)d.hp-=exposedFalloff*90;
-    if(!d.destroyed&&d.hp<=0){
-      shatterBuilding(d,epicenter,10*exposedFalloff);
-    }else if(d.fragmented||exposedFalloff>0.3){
-      /* The first strong hit removes only the local cells. The remaining
-         structure stays load-bearing until a later hit or a support failure
-         propagates through it, which gives the building a believable damaged
-         phase instead of an all-or-nothing transformation. */
-      fractureBuildingAt(d,epicenter,10*exposedFalloff,false);
-    }
+    if(!d.destroyed&&d.hp<=0)shatterBuilding(d,epicenter,10*exposedFalloff);
+    else if(d.fragmented||exposedFalloff>0.3)fractureBuildingAt(d,epicenter,10*exposedFalloff,false);
   }
   for(const e of enemies){
     if(!e.alive)continue;
@@ -458,36 +441,7 @@ function explode(epicenter){
     const dmg=Math.round(RPG_SELF_DAMAGE*(1-pDist/RPG_SELF_DAMAGE_RADIUS)*playerExposure);
     damagePlayer(dmg);
   }
-  const flash=new THREE.Mesh(
-    geoFlash,
-    new THREE.MeshBasicMaterial({color:0xfff4a0,transparent:true,opacity:0.95})
-  );
-  flash.position.copy(epicenter);
-  scene.add(flash);
-  explosions.push({mesh:flash,life:0.4,lifeMax:0.4,scale:1,maxScale:4.5});
-  for(let i=0;i<20;i++){
-    const p=makeParticleMesh(geoParticle,'smoke',0x6a6a6a);
-    p.scale.setScalar(0.8+Math.random()*1);
-    p.position.copy(epicenter);
-    const ang=Math.random()*Math.PI*2;
-    const r=Math.random()*0.5;
-    p.userData.vel=V(Math.cos(ang)*r,2+Math.random()*3,Math.sin(ang)*r);
-    p.userData.life=1.4+Math.random()*0.6;
-    p.userData.lifeMax=p.userData.life;
-    scene.add(p);
-    addParticle(p);
-  }
-  for(let i=0;i<15;i++){
-    const p=makeParticleMesh(geoFire,'fire',0xffb04a);
-    p.scale.setScalar(0.85+Math.random()*0.35);
-    p.position.copy(epicenter);
-    const dir=new THREE.Vector3(rand(-1,1),rand(0.3,1),rand(-1,1)).normalize();
-    p.userData.vel=dir.multiplyScalar(8+Math.random()*8);
-    p.userData.life=0.6+Math.random()*0.3;
-    p.userData.lifeMax=p.userData.life;
-    scene.add(p);
-    addParticle(p);
-  }
+  /* The voxel engine draws the fireball, smoke column and light flash. */
   camShake=Math.min(0.6,camShake+0.5);
 }
 
@@ -764,22 +718,25 @@ function solveVoxelSupportField(dObj){
   return field;
 }
 
+/* Rounds bore into whatever voxel body they hit, static or falling. */
+const burstPoint=V();
+function damageVoxelFromBullet(mesh,point,dir,w){
+  const body=voxelPhysics.bodyForMesh(mesh);
+  if(!body)return false;
+  const tool=w.voxel||{power:0.3,radius:0.08,length:0.35,maxVoxels:3,impulse:35};
+  let removed=voxelPhysics.bore(body,point,dir,tool);
+  if(w.burst){
+    burstPoint.copy(point).addScaledVector(dir,0.12);
+    removed+=voxelPhysics.explode(burstPoint,Object.assign({effects:false,debrisBudget:14,dust:2},w.burst));
+    for(let i=0;i<2;i++)voxelPhysics.emitFlame(point.x,point.y,point.z,0.35+Math.random()*0.25);
+  }
+  if(removed)spawnDebrisDust(point,Math.min(1,0.3+removed*0.04));
+  return removed>0;
+}
 function damageStructureFromBullet(dObj,mesh,point,dir,w,normal){
   if(!dObj||(!dObj.voxelManaged&&!dObj.alive&&!dObj.fragmented))return;
   if(dObj.voxelManaged){
-    const meshData=mesh&&mesh.userData;
-    const power=w.structuralPower!==undefined?w.structuralPower:
-      (w.name==='SHOTGUN'?0.72:(w.name==='RIFLE'?0.34:0.18));
-    const broke=meshData&&meshData.voxelChunk
-      ?voxelPhysics.damageChunk(mesh,dir,power*3,point,
-        w.structurePenetration,w.structureRadius,w.structureCells)
-      :(w.structurePenetration!==undefined&&voxelPhysics.damagePath
-        ?voxelPhysics.damagePath(dObj.voxelStructure,point,dir,power,
-          w.structurePenetration,w.structureRadius,w.structureCells)
-        :voxelPhysics.damageAt(dObj.voxelStructure,point,power,dir));
-    if(!dObj.destroyed)dObj.hp-=power*3.5;
-    if(dObj.hp<=0){dObj.alive=false;dObj.destroyed=true;}
-    if(broke)spawnDebrisDust(point,Math.min(1,0.35+power));
+    damageVoxelFromBullet(mesh,point,dir,w);
     return;
   }
   /* Small arms chip the facade; they do not convert the whole building into a
@@ -908,10 +865,87 @@ function playerCanShoot(){
   return player.mode==='ground'&&player.vaultRecovery<=0;
 }
 
+/* ---------------------------------------------------------------------
+   Demolition charges: stuck to a voxel body at a local point, so charges on
+   falling sections ride along. Losing the host voxel sets them off. */
+const MAX_CHARGES=32,CHARGE_REACH=7;
+const charges=[];
+const chargeGeometry=new THREE.BoxGeometry(0.26,0.16,0.09);
+const chargeMaterial=new THREE.MeshLambertMaterial({color:0xc9b98a});
+const chargeLedGeometry=new THREE.BoxGeometry(0.05,0.05,0.03);
+const chargeLedMaterial=new THREE.MeshBasicMaterial({color:0xff2a1a});
+const chargePoint=V(),chargeNormal=V(),chargeLocal=V();
+let chargeClock=0,chargeSequence=null;
+function plantCharge(){
+  const start=shotStart.set(player.pos.x,player.pos.y+1.45,player.pos.z);
+  const dir=resolveCursorShot(start,shotBaseDir);
+  rc.set(start,dir);rc.far=CHARGE_REACH;rc.near=0;
+  const hits=rc.intersectObjects(collectShotTargets(start,dir,CHARGE_REACH),false);
+  const hit=hits.find(h=>voxelPhysics.bodyForMesh(h.object));
+  if(!hit){flashHint('NO SURFACE IN REACH');return false;}
+  if(charges.length>=MAX_CHARGES){flashHint('CHARGE LIMIT · F TO DETONATE');return false;}
+  const body=voxelPhysics.bodyForMesh(hit.object);
+  wn(hit,hit.object,chargeNormal);
+  chargePoint.copy(hit.point).addScaledVector(chargeNormal,0.045);
+  const mesh=new THREE.Mesh(chargeGeometry,chargeMaterial);
+  const led=new THREE.Mesh(chargeLedGeometry,chargeLedMaterial);led.position.set(0.07,0.03,0.05);
+  mesh.add(led);mesh.castShadow=true;scene.add(mesh);
+  const local=voxelPhysics.toBodyLocal(body,chargePoint,V());
+  const localNormal=voxelPhysics.toBodyLocalDirection(body,chargeNormal,V());
+  charges.push({body,local,localNormal,mesh,led,phase:Math.random()*6.28});
+  Sfx.pickup();
+  updateChargePose(charges[charges.length-1]);
+  updateStatsUI();
+  return true;
+}
+const chargeUp=V(0,0,1);
+function updateChargePose(c){
+  voxelPhysics.fromBodyLocal(c.body,c.local,c.mesh.position);
+  voxelPhysics.fromBodyLocalDirection(c.body,c.localNormal,chargeNormal);
+  c.mesh.quaternion.setFromUnitVectors(chargeUp,chargeNormal);
+}
+function detonateCharges(){
+  if(!charges.length||chargeSequence)return false;
+  chargeSequence={next:0,delay:0};
+  return true;
+}
+function detonateCharge(c){
+  scene.remove(c.mesh);
+  chargePoint.copy(c.mesh.position);
+  voxelPhysics.fromBodyLocalDirection(c.body,c.localNormal,chargeNormal);
+  /* Cut into the surface the charge is stuck to. */
+  chargePoint.addScaledVector(chargeNormal,-0.18);
+  explode(chargePoint.clone(),WEAPONS.charge.blast);
+}
+function updateCharges(dt){
+  chargeClock+=dt;
+  for(let i=charges.length-1;i>=0;i--){
+    const c=charges[i];
+    if(!voxelPhysics.isBodyAlive(c.body)||!voxelPhysics.solidNearLocal(c.body,c.local,0.3)){
+      /* Its host broke away under it: sympathetic detonation. */
+      charges.splice(i,1);detonateCharge(c);updateStatsUI();continue;
+    }
+    updateChargePose(c);
+    c.led.visible=Math.sin(chargeClock*(chargeSequence?30:6)+c.phase)>0;
+  }
+  if(chargeSequence){
+    chargeSequence.delay-=dt;
+    while(chargeSequence&&chargeSequence.delay<=0){
+      const c=charges.shift();
+      if(!c){chargeSequence=null;break;}
+      detonateCharge(c);
+      chargeSequence.delay+=0.06;
+      if(!charges.length)chargeSequence=null;
+    }
+    updateStatsUI();
+  }
+}
+
 function shoot(){
   if(!playerCanShoot())return false;
   const w=wpnStats();
   if(playerWpn.cooldown>1e-10)return false;
+  if(w.plant){playerWpn.cooldown+=w.rof;return plantCharge();}
   playerWpn.cooldown+=w.rof;
   playerWpn.shotSerial++;
   const recoil=weaponRecoilProfiles[w.name]||weaponRecoilProfiles.RPG;
@@ -997,6 +1031,8 @@ function shoot(){
       const impactForce=w.impactForce!==undefined?w.impactForce:
         (w.name==='SHOTGUN'?4:(w.name==='RIFLE'?2.5:2));
       damageVoxelActor(hitTarget,hitObject,end,dir,w.dmg,impactForce);
+    }else if(hitObject&&voxelPhysics.bodyForMesh(hitObject)){
+      damageVoxelFromBullet(hitObject,end,dir,w);
     }else if(structuralTarget){
       damageStructureFromBullet(structuralTarget,hits[0].object,end,dir,w,
         hits[0].face?wn(hits[0],hits[0].object,worldNormalScratch):UP);

@@ -16,6 +16,8 @@ function updateHint(dt){
   if(hintFlash){hintFlash='';return;}
   if(hintTimer>0)return;
   hintTimer=0.08;
+  const drivingHint=typeof vehicleHint==='function'?vehicleHint():'';
+  if(drivingHint){hintEl.textContent=drivingHint;hintEl.className='';return;}
   const pickup=nearbyPickup();
   if(pickup){
     hintEl.textContent=pickup.kind==='health'?
@@ -84,7 +86,7 @@ function setHudText(id,value){
 function updateStatsUI(){
   const w=wpnStats();
   setHudText('wpn',w.displayName||w.name);
-  setHudText('ammo','∞ / ∞');
+  setHudText('ammo',w.plant?(typeof charges!=='undefined'?charges.length:0)+' PLANTED · F':'∞ / ∞');
   setHudText('hp','HP '+player.hp);
   const hpFill=document.getElementById('hpfill');
   const hpWidth=Math.max(0,player.hp)+'%';
@@ -92,8 +94,8 @@ function updateStatsUI(){
   if(hpFill.style.width!==hpWidth)hpFill.style.width=hpWidth;
   if(hpFill.style.background!==hpColor)hpFill.style.background=hpColor;
   const voxelStats=voxelPhysics.stats();
-  setHudText('kill','KILLS '+kills+' · SLABS '+voxelStats.chunks+
-    ' · RUBBLE '+voxelStats.debris);
+  setHudText('kill','KILLS '+kills+' · BODIES '+voxelStats.bodies+
+    ' · DEBRIS '+voxelStats.debris+(voxelStats.fires?' · FIRES '+voxelStats.fires:''));
 }
 setInterval(updateStatsUI,250);
 
