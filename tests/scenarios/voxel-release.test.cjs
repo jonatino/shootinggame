@@ -426,6 +426,39 @@ test('preparing contacts preserves the live solve and rejects intervening impuls
   assert.deepEqual(staged.states,baseline.states);
 });
 
+test('a wall edit resamples static supports and preserves valid moving pairs in solver order',()=>{
+  function replay(stage){
+    const runtime=createVoxelRuntime({seed:8128,allowSleep:false});
+    return runtime.json(`(()=>{
+      const floor=staticBlock(0,0.25,0,4,0.5,4);
+      dropBlock(0,1.3,0,1,1,1);
+      dropBlock(0.1,2.6,0,1,1,1);
+      step(0.35);
+      const probe=subject.__probe,frames=[];
+      let reused=0;
+      for(let i=0;i<16;i++){
+        if(${stage})probe.stageContacts();
+        const pairs=probe.stagedPairs();
+        if(i%2===0){
+          const pt=new THREE.Vector3((i%4-1.5)*0.25,0.375,((i>>2)-1.5)*0.25);
+          subject.carveSphere(pt,0.1,{only:floor,power:1.2,noise:0});
+          if(probe.contactsCurrent())throw Error('support edit was not detected');
+        }
+        subject.update(1/60);
+        const live=probe.livePairs();
+        if(i%2===0&&pairs.length&&pairs.every((p,j)=>live[j]===p))reused++;
+        frames.push([probe.contacts(),subject.chunks.map(b=>[
+          b.pos.toArray(),b.q.toArray(),b.vel.toArray(),b.angVel.toArray(),b.sleeping
+        ])]);
+      }
+      return {frames,reused};
+    })()`);
+  }
+  const reference=replay(false),prepared=replay(true);
+  assert.ok(prepared.reused>0);
+  assert.deepEqual(prepared.frames,reference.frames);
+});
+
 test('a second fracture reuses aligned surfaces on a moving grid with a nonzero origin',()=>{
   const runtime=createVoxelRuntime({seed:8124});
   const result=runtime.json(`(()=>{

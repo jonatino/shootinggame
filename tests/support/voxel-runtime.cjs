@@ -35,6 +35,8 @@ function createVoxelRuntime({seed,allowSleep=true}={}){
         for(let ci=0;ci<b.renderChunks.length;ci++)markRenderChunk(b,ci);
       },
       stageContacts,contactsCurrent,
+      stagedPairs:()=>pendingContacts.slice(pendingFirstPair,pendingCount),
+      livePairs:()=>contacts.slice(0,contactCount).filter(c=>c.b),
       contacts:()=>contacts.slice(0,contactCount).map(c=>({a:c.a.id,b:c.b?c.b.id:0,
         n:[c.nx,c.ny,c.nz],depth:c.depth,jn:c.jn})),
       solveIntegrity,designIntegrity,kindOf:(b,i)=>palKind[b.vox[i]],

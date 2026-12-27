@@ -6,7 +6,7 @@ function createVoxelDraws(renderer,scene){
   if(!renderer.capabilities||!renderer.capabilities.isWebGL2||
      !renderer.capabilities.vertexTextures)return null;
 
-  const size=16,groups=[],candidates=[],records=new WeakMap(),masked=[];
+  const size=16,groups=[],candidates=[],large=[],records=new WeakMap(),masked=[];
   let frame=1;
   const mv=new THREE.Matrix4(),normal=new THREE.Matrix3(),sphere=new THREE.Sphere();
 
@@ -100,34 +100,58 @@ mat4 matrixAt(int i){
     g.setAttribute('surface',new THREE.BufferAttribute(slot,1));
     const material=parts[0].mesh.material.clone();
     if(rig){material.vertexColors=true;material.color.setHex(0xffffff);}
-    addGroup(new THREE.Mesh(g,material),parts,rig);
+    const mesh=new THREE.Mesh(g,material);
+    // The original large surfaces draw before the ground. Preserve
+    // that depth tie at the foot of a wall even with a newer material.
+    if(parts[0].large)mesh.renderOrder=-1;
+    addGroup(mesh,parts,rig);
   }
-  // The character and civilian vehicles use rigid parts with solid colors.
+  // The character, pickups and civilian vehicles use rigid parts with solid colors.
   // Draw matching material settings together, retaining independent poses,
   // weapon visibility, camera fades and shadow reception.
-  function addRig(root){
+  function addRig(...roots){
     const sets=new Map();
-    root.traverse(mesh=>{
+    for(const root of roots)root.traverse(mesh=>{
       const m=mesh.material,g=mesh.geometry;
-      if(!mesh.isMesh||!mesh.castShadow||mesh.isInstancedMesh||!g.index||
+      if(!mesh.isMesh||mesh.isInstancedMesh||!g.index||
          !m.visible||m.transparent||m.map||m.vertexColors||m.side!==THREE.FrontSide||
          !(m.isMeshLambertMaterial||m.isMeshPhongMaterial))return;
       if(!g.boundingSphere)g.computeBoundingSphere();
       const key=[m.type,mesh.receiveShadow,m.shininess,m.specular&&m.specular.getHex()].join('/');
       let parts=sets.get(key);
       if(!parts){parts=[];sets.set(key,parts);}
-      parts.push({mesh,geometry:g,material:m});
+      // The debris distance pass toggles the chassis flags after
+      // registration. Keep its original rig shadow just as before.
+      parts.push({mesh,geometry:g,material:m,chassis:!!mesh.userData.vehicle&&mesh.castShadow});
     });
     for(const parts of sets.values()){
       while(parts.length>=3)pack(parts.splice(0,size),true);
     }
   }
-  // Actor limbs already have immutable instance transforms and colors.
+  // Actor limbs and voxel wheels have immutable instance transforms and colors.
   // Copy these once. Only the pivot matrices change when walking or
   // detaching a limb, and the original instances still handle hits.
   function addActors(actors){
     const parts=[];
     for(const actor of actors)for(const mesh of actor.voxelMeshes)parts.push({mesh});
+    packInstances(parts);
+  }
+  function addVehicle(root){
+    // Military parts at the same resolution use identical voxel cubes.
+    // Keep glazing and animated track belts on their own draws. Tracks
+    // rewrite their instance matrices as they move around the suspension.
+    const sets=new Map();
+    root.traverse(mesh=>{
+      if(!mesh.isInstancedMesh||!mesh.userData.militaryVoxels||mesh.material.transparent||
+         mesh.instanceMatrix.usage!==THREE.StaticDrawUsage)return;
+      const step=mesh.userData.voxelSize;
+      let parts=sets.get(step);
+      if(!parts){parts=[];sets.set(step,parts);}
+      parts.push({mesh,material:mesh.material});
+    });
+    for(const parts of sets.values())if(parts.length>1)packInstances(parts);
+  }
+  function packInstances(parts){
     while(parts.length){
       const group=parts.splice(0,size);
       const count=group.reduce((n,p)=>n+p.mesh.count,0);
@@ -168,15 +192,20 @@ mat4 matrixAt(int i){
     else mesh.geometry.setDrawRange(start,end-start);
   }
   function consider(mesh,inView,worldSphere){
-    if(!mesh.visible||!mesh.castShadow||mesh.material.transparent||mesh.geometry.index.count>6*2048)return;
+    if(!mesh.visible||!mesh.castShadow||mesh.material.transparent)return;
     let p=records.get(mesh);
     const g=mesh.geometry;
+    const big=g.index.count>6*2048;
+    if(big&&frame>2&&(!p||!p.packed))return;
     if(!p||g!==p.geometry||p.version!==g.index.version){
-      p={mesh,geometry:g,version:g.index.version,packed:false,first:frame};
+      p={mesh,geometry:g,version:g.index.version,packed:false,first:frame,large:big};
       records.set(mesh,p);
     }
     p.seen=frame;p.inView=inView;p.worldSphere=worldSphere;
-    if(!p.packed&&(frame===1||frame-p.first>=8))candidates.push(p);
+    if(p.packed)return;
+    if(big){
+      if(frame<=2)large.push(p);
+    }else if(frame===1||frame-p.first>=8)candidates.push(p);
   }
   function attached(mesh){
     while(mesh&&mesh.visible){
@@ -186,6 +215,11 @@ mat4 matrixAt(int i){
     return false;
   }
   function submit(view,sun,shadows,hidden,frustum){
+    // Load the large facades on the initial camera and city passes.
+    // Small groups bound the extra vertex span when only part of a
+    // facade is visible. Never copy a large cut during live play.
+    while(large.length>=4)pack(large.splice(large.length-4,4));
+    large.length=0;
     // Pack the initial city behind the play gate. Subsequent frames add
     // at most one group, after its source meshes have stopped changing.
     while(candidates.length>=size){
@@ -200,7 +234,7 @@ mat4 matrixAt(int i){
       const {mesh,parts,row,actors,base}=groups[i];
       // Discard sparse pages before suppressing any original draws. Live
       // parts can form a new group next frame, releasing stale GPU storage.
-      if(!actors&&groups[i].remaining<size/2){
+      if(!actors&&groups[i].remaining<parts.length/2){
         for(const p of parts)if(p)p.packed=false;
         scene.remove(mesh);mesh.geometry.dispose();mesh.material.dispose();mesh.customDepthMaterial.dispose();
         groups.splice(i,1);
@@ -229,7 +263,7 @@ mat4 matrixAt(int i){
         const world=m.matrixWorld;
         const bounds=p.worldSphere||sphere.copy(m.geometry.boundingSphere).applyMatrix4(world);
         if(actors)p.inView=!m.frustumCulled||frustum.intersectsSphere(bounds);
-        const inShadow=shadows&&(!m.frustumCulled||shadowFrustum.intersectsSphere(bounds));
+        const inShadow=shadows&&(m.castShadow||p.chassis)&&(!m.frustumCulled||shadowFrustum.intersectsSphere(bounds));
         if(p.inView){
           first=Math.min(first,p.start);end=Math.max(end,p.end);
           mv.multiplyMatrices(view.matrixWorldInverse,world).toArray(data,o);
@@ -361,5 +395,5 @@ mat4 matrixAt(int i){
     for(const p of masked)p.mesh.layers.mask=p.mask;
     masked.length=0;
   }
-  return {consider,submit,primeEffect,submitEffects,restore,addActors,addRig};
+  return {consider,submit,primeEffect,submitEffects,restore,addActors,addRig,addVehicle};
 }

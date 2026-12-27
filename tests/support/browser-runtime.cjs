@@ -34,16 +34,19 @@ function findBrowserExecutable() {
   return executable;
 }
 
-async function openGamePage({seed,voxelSourcePath,gameLoopSourcePath,scriptSourceRoot,fixedPose=false}={}) {
+// Serial comparisons can reuse the browser from a previous run. Each run
+// still gets a fresh context, seed, static server and input guard.
+async function openGamePage({seed,voxelSourcePath,gameLoopSourcePath,scriptSourceRoot,fixedPose=false,
+  browser:sharedBrowser}={}) {
   const server = await startStaticServer(projectRoot);
-  let browser;
+  let browser=sharedBrowser,context;
   try {
-    browser = await chromium.launch({
+    if(!browser)browser = await chromium.launch({
       executablePath: findBrowserExecutable(),
       headless: true,
       args: browserArgs
     });
-    const context = await browser.newContext({viewport: {width: 480, height: 270}});
+    context = await browser.newContext({viewport: {width: 480, height: 270}});
     /* This applies to every page/frame and every navigation, before game code.
        Never permit a test to call native pointer lock, including headless runs. */
     await context.addInitScript({path:path.join(projectRoot,'tests','browser','input-safety.js')});
@@ -117,12 +120,14 @@ async function openGamePage({seed,voxelSourcePath,gameLoopSourcePath,scriptSourc
       errors,
       readyMs,
       async close() {
-        await browser.close();
+        if(sharedBrowser)await context.close();
+        else await browser.close();
         await server.close();
       }
     };
   } catch (error) {
-    if (browser) await browser.close();
+    if(sharedBrowser){if(context)await context.close();}
+    else if(browser)await browser.close();
     await server.close();
     throw error;
   }

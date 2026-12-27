@@ -199,7 +199,11 @@ const voxelDraws=createVoxelDraws(renderer,scene);
 if(voxelDraws){
   voxelDraws.addActors([...enemies,...dummies]);
   voxelDraws.addRig(guy);
-  for(const v of vehicles)if(!v.spec.military)voxelDraws.addRig(v.mesh);
+  voxelDraws.addRig(...pickups.map(p=>p.group));
+  for(const v of vehicles){
+    if(v.spec.military)voxelDraws.addVehicle(v.mesh);
+    else voxelDraws.addRig(v.mesh);
+  }
 }
 // Cache only the world-space data shared by both passes. Camera and sun
 // culling still run every frame. A newly split chunk can carry its old mesh
@@ -354,6 +358,10 @@ function primeDestruction(){
   scratch.explode(p,{radius:2.6,power:1.1});
   // Run the first collision and particle upload paths on scratch data.
   scratch.update(scratch.physicsStep);
+  // An exterior blast can skip the pressure flood entirely. Exercise
+  // it just inside the breached wall while the scratch grid is live.
+  scratch.explode(V(2,2,3.8),{radius:2.1,power:1});
+  scratch.update(scratch.physicsStep);
   scratch.prepareDraws();
 }
 
@@ -389,6 +397,10 @@ if(renderer.setRenderTarget){
   groundStep(0,V());
   player.heading=heading;player.jumpGrace=jumpGrace;
   updateVehicles(0);
+  // Build the parked fleet's spatial index and visit the static buckets
+  // during load. Leave integration and impulses to the first real tick.
+  rebuildActiveChunkGrid();
+  for(const c of chunks)getStaticBoxCandidates(c.userData);
 }
 updateCam(1/60);
 updateGuy(1/60);

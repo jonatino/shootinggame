@@ -1008,11 +1008,10 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     }
     return staticBucket;
   }
-  let queryBody=null,queryIndex=-1,queryCellX=0,queryCellY=0,queryCellZ=0;
-  /* Solid static voxel containing a world point (sets queryBody/queryIndex). */
-  function staticVoxelAt(x,y,z,ignore){
-    queryBody=null;queryIndex=-1;
-    const bucket=staticBucketAt(x,z);
+  // Only penetration needs the coordinates. Boolean probes from flying
+  // chips and adjoining faces leave the contact sample untouched.
+  const staticSample={body:null,index:0,x:0,y:0,z:0,fx:0,fy:0,fz:0};
+  function staticVoxelAt(x,y,z,ignore,bucket,sample){
     if(!bucket)return false;
     for(let n=0;n<bucket.length;n++){
       const st=bucket[n];
@@ -1023,17 +1022,18 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       if(fx<0||fy<0||fz<0||fx>=st.nx||fy>=st.ny||fz>=st.nz)continue;
       const cx=fx|0,cy=fy|0,cz=fz|0,i=(cy*st.nz+cz)*st.nx+cx;
       if(st.vox[i]){
-        queryBody=st;queryIndex=i;queryCellX=cx;queryCellY=cy;queryCellZ=cz;
+        if(sample){
+          sample.body=st;sample.index=i;
+          sample.x=cx;sample.y=cy;sample.z=cz;
+          sample.fx=fx-cx;sample.fy=fy-cy;sample.fz=fz-cz;
+        }
         return true;
       }
     }
     return false;
   }
   function staticSolidAt(x,y,z,ignore){
-    const savedBody=queryBody,savedIndex=queryIndex,sx=queryCellX,sy=queryCellY,sz=queryCellZ;
-    const hit=staticVoxelAt(x,y,z,ignore);
-    queryBody=savedBody;queryIndex=savedIndex;queryCellX=sx;queryCellY=sy;queryCellZ=sz;
-    return hit;
+    return staticVoxelAt(x,y,z,ignore,staticBucketAt(x,z),null);
   }
   function staticBodiesOverlapping(minX,minY,minZ,maxX,maxY,maxZ,out){
     out.length=0;
@@ -1060,7 +1060,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
      depth behind it one step ago (depth + v.n*dt): the face it most recently
      crossed wins, so a rebounding point keeps its floor and a fast point
      cannot be pushed out through the far side of a thin wall. */
-  const escape={nx:0,ny:0,nz:0,depth:0,body:null,index:-1};
+  const escape={nx:0,ny:0,nz:0,depth:0};
   const ESCAPE_WALK=4;
   function escapeFromGrid(b,cx,cy,cz,fx,fy,fz,vx,vy,vz,crossStatic){
     const vs=b.vs,nx=b.nx,ny=b.ny,nz=b.nz,vox=b.vox;
@@ -1097,17 +1097,6 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     escape.depth=bestDepth;
     return bestDepth;
   }
-  /* Penetration of a world point into the static voxel world. */
-  function staticPointPenetration(px,py,pz,vx,vy,vz){
-    if(!staticVoxelAt(px,py,pz,null))return -1;
-    const st=queryBody,vs=st.vs,o=st.origin;
-    const fx=(px-o.x)/vs-queryCellX,fy=(py-o.y)/vs-queryCellY,fz=(pz-o.z)/vs-queryCellZ;
-    const body=st,cx=queryCellX,cy=queryCellY,cz=queryCellZ,index=queryIndex;
-    const depth=escapeFromGrid(body,cx,cy,cz,fx,fy,fz,vx,vy,vz,structures.length>1);
-    escape.body=body;escape.index=index;
-    return depth;
-  }
-
   /* First static voxel crossed by a world segment (used to catch fast
      points that would otherwise skip a thin wall within one step). */
   const segmentHit={t:1,nx:0,ny:0,nz:0,body:null,index:-1};
@@ -2421,7 +2410,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   }
   function debrisInSolid(x,y,z){
     if(y<groundY)return true;
-    return staticVoxelAt(x,y,z,null);
+    return staticSolidAt(x,y,z,null);
   }
   function stepDebris(dt){
     debrisStepped=true;
@@ -4163,15 +4152,20 @@ void main(){
         if(x>=st.minX&&x<st.maxX&&y>=st.minY&&y<st.solidTop&&z>=st.minZ&&z<st.maxZ){inside=true;break;}
       }
       if(!inside)continue;
+      // The body query already identified the single candidate in most
+      // cases. At overlapping grids keep the original bucket tie order.
+      const candidates=nearCount===1?staticNear:staticBucketAt(x,z);
+      const hit=staticSample;
+      if(!staticVoxelAt(x,y,z,null,candidates,hit))continue;
       const rx=x-px,ry=y-py,rz=z-pz;
       const vx=v.x+w.y*rz-w.z*ry,vy=v.y+w.z*rx-w.x*rz,vz=v.z+w.x*ry-w.y*rx;
-      const depth=staticPointPenetration(x,y,z,vx,vy,vz);
+      const depth=escapeFromGrid(hit.body,hit.x,hit.y,hit.z,hit.fx,hit.fy,hit.fz,vx,vy,vz,structures.length>1);
       if(depth<0)continue;
       const nxv=escape.nx,nyv=escape.ny,nzv=escape.nz;
-      if(nyv>0.5)noteSupport(a,escape.body,escape.index);
+      if(nyv>0.5)noteSupport(a,hit.body,hit.index);
       const vn=vx*nxv+vy*nyv+vz*nzv;
-      pushRaw(x,y,z,nxv,nyv,nzv,depth,vn,escape.body,escape.index);
-      const kind=palKind[escape.body.vox[escape.index]];
+      pushRaw(x,y,z,nxv,nyv,nzv,depth,vn,hit.body,hit.index);
+      const kind=palKind[hit.body.vox[hit.index]];
       mu+=kindFriction[kind];rest+=kindRestitution[kind];muN++;
     }
     if(!rawCount)return;
@@ -4678,6 +4672,7 @@ void main(){
       projectMotion(b,dt);b.motion.order=broadList.length;broadList.push(b);
       if(!b.sleeping)generateStaticContacts(b);
     }
+    const firstPair=contactCount;
     /* Broadphase over all bodies sorted by min X. */
     broadList.sort((p,q)=>p.minX-q.minX);
     for(let i=0;i<broadList.length;i++){
@@ -4698,16 +4693,17 @@ void main(){
         }
       }
     }
+    return firstPair;
   }
   // The interpolation frame can do the expensive voxel pair search.
   // Double-buffer the contact lists so stats and callers continue to see
   // the last completed step. All external contacts are still built live.
-  let pendingContacts=[],pendingCount=0,pendingRevision=0,pendingStructures=0;
+  let pendingContacts=[],pendingCount=0,pendingRevision=0,pendingStructures=0,pendingFirstPair=0;
   function stageContacts(){
     const live=contacts,liveCount=contactCount;
     contacts=pendingContacts;
     try{
-      detectVoxelContacts(PHYSICS_STEP);
+      pendingFirstPair=detectVoxelContacts(PHYSICS_STEP);
       pendingCount=contactCount;
       pendingRevision=topologyRevision;pendingStructures=structures.length;
     }finally{
@@ -4715,8 +4711,10 @@ void main(){
     }
   }
   function contactsCurrent(){
-    if(pendingRevision!==topologyRevision||pendingStructures!==structures.length||
-       broadList.length!==dynamicBodies.length)return false;
+    return pendingRevision===topologyRevision&&pendingStructures===structures.length&&motionsCurrent();
+  }
+  function motionsCurrent(){
+    if(broadList.length!==dynamicBodies.length)return false;
     for(let i=0;i<dynamicBodies.length;i++){
       const b=dynamicBodies[i],m=b.motion;
       if(!m||m.order!==i||b.removed||m.stamp!==b.transformStamp||m.cells!==b.activeN||
@@ -4724,6 +4722,22 @@ void main(){
          !m.initialV.equals(b.vel)||!m.initialW.equals(b.angVel))return false;
     }
     return true;
+  }
+  // A shot into a wall can change static supports between projection
+  // and solve. Static samples don't change projected motion. If every
+  // moving body still matches, the ordered body pairs and wake decisions
+  // are still exact. Swap their pooled records behind the new supports.
+  function refreshStaticContacts(){
+    contactCount=0;
+    for(const b of dynamicBodies){
+      b.motion.supports.length=0;
+      if(!b.sleeping)generateStaticContacts(b);
+    }
+    for(let i=pendingFirstPair;i<pendingCount;i++){
+      const spare=allocContact();
+      contacts[contactCount-1]=pendingContacts[i];
+      pendingContacts[i]=spare;
+    }
   }
   function physicsStep(dt){
     physicsStamp++;
@@ -4735,6 +4749,8 @@ void main(){
     if(pendingRevision&&contactsCurrent()){
       const previous=contacts;
       contacts=pendingContacts;pendingContacts=previous;contactCount=pendingCount;
+    }else if(pendingRevision&&pendingRevision!==topologyRevision&&motionsCurrent()){
+      refreshStaticContacts();
     }else detectVoxelContacts(dt);
     pendingRevision=0;
     for(const b of broadList)commitMotion(b,dt);
