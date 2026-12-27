@@ -194,7 +194,7 @@ root.createVoxelDestructionEngine=function createVoxelDestructionEngine(options)
       renderChunks:null,rcx:0,rcy:0,rcz:0,renderDirty:[],
       collisionChunks:null,ccx:0,ccy:0,ccz:0,
       integrity:null,removed:false,destroyed:false,
-      st:null,dObj:null,mesh:null,inner:null,
+      st:null,dObj:null,mesh:null,inner:null,drawPose:null,
       anchorBase:false,simulateLoads:false,materialKind:'masonry',
       age:0,fireCount:0,lastHitAt:0,
       indexCount:0,connectedCells:0,damaged:false,editSeedsFrom:null,
@@ -1016,7 +1016,8 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     if(!bucket)return false;
     for(let n=0;n<bucket.length;n++){
       const st=bucket[n];
-      if(st===ignore||!st.activeN||y>st.solidTop||y<st.minY)continue;
+      if(st===ignore||!st.activeN||y>st.solidTop||y<st.minY||
+         x<st.minX||x>st.maxX||z<st.minZ||z>st.maxZ)continue;
       const vs=st.vs,o=st.origin;
       const fx=(x-o.x)/vs,fy=(y-o.y)/vs,fz=(z-o.z)/vs;
       if(fx<0||fy<0||fz<0||fx>=st.nx||fy>=st.ny||fz>=st.nz)continue;
@@ -1064,23 +1065,27 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   function escapeFromGrid(b,cx,cy,cz,fx,fy,fz,vx,vy,vz,crossStatic){
     const vs=b.vs,nx=b.nx,ny=b.ny,nz=b.nz,vox=b.vox;
     let bestScore=Infinity,bestDepth=-1,bestAxis=0,bestSign=0;
+    const start=(cy*nz+cz)*nx+cx;
     for(let axis=0;axis<3;axis++){
+      const f=axis===0?fx:(axis===1?fy:fz),speed=axis===0?vx:(axis===1?vy:vz);
+      const coord=axis===0?cx:(axis===1?cy:cz),size=axis===0?nx:(axis===1?ny:nz);
+      const stride=axis===0?1:(axis===1?b.layer:nx);
       for(let sign=-1;sign<=1;sign+=2){
-        let x=cx,y=cy,z=cz,walk=0,open=false;
-        for(;walk<ESCAPE_WALK;walk++){
-          if(axis===0)x+=sign;else if(axis===1)y+=sign;else z+=sign;
-          if(x<0||y<0||z<0||x>=nx||y>=ny||z>=nz){open=true;break;}
-          if(!vox[(y*nz+z)*nx+x]){open=true;break;}
-        }
-        if(!open)continue;
-        const f=axis===0?fx:(axis===1?fy:fz);
-        const depth=(sign>0?(1-f)+walk:f+walk)*vs;
-        const along=sign*(axis===0?vx:(axis===1?vy:vz));
-        const score=depth+along*PHYSICS_STEP;
+        // Walking farther only increases the score. Keep the same axis
+        // and sign tie-breaks while pruning directions that cannot win.
+        const fraction=sign>0?1-f:f,bias=sign*speed*PHYSICS_STEP;
+        if(fraction*vs+bias>=bestScore)continue;
+        const edge=sign>0?size-1-coord:coord,step=sign*stride;
+        let walk=0;
+        while(walk<ESCAPE_WALK&&walk<edge&&vox[start+(walk+1)*step])walk++;
+        if(walk===ESCAPE_WALK)continue;
+        const depth=(fraction+walk)*vs,score=depth+bias;
         if(score>=bestScore)continue;
         if(crossStatic){
           /* Adjoining authored structures (tiers, props on slabs) share a
              solid interface: the open cell must not be inside another body. */
+          const offset=(walk+1)*sign;
+          const x=axis===0?cx+offset:cx,y=axis===1?cy+offset:cy,z=axis===2?cz+offset:cz;
           tmpE.set(b.origin.x+(x+0.5)*vs,b.origin.y+(y+0.5)*vs,b.origin.z+(z+0.5)*vs);
           if(staticSolidAt(tmpE.x,tmpE.y,tmpE.z,b))continue;
         }
@@ -3595,6 +3600,9 @@ void main(){
       parts.push(piece);
     }
     if(b.removed)return true;
+    // All other groups have moved. The retained group is already in
+    // lattice order, so reuse it instead of filtering the old grid again.
+    b.occupied.set(groups[0]);b.indexCount=groups[0].length;
     prepareDynamicAfterEdit(b);
     parts.push(b);
     separateFragments(parts,fracturePoint.x,fracturePoint.y,fracturePoint.z,mass,sep);
@@ -3618,8 +3626,8 @@ void main(){
      space they occupied; a floor it cannot afford arrests the fall like any
      other impact. Part of each crushed layer spills out as rubble chunks so
      a collapse leaves a pile rather than only dust. */
-  const CRUSH_WORK=0.3,RUBBLE_PER_CRUSH=5;
-  const crushRubble=[],crushWork=new Float64Array(KIND_PROPS.length);
+  const CRUSH_WORK=0.3,RUBBLE_PER_CRUSH=5,CRUSH_LIMIT=4500;
+  const crushRubble=new Int32Array(CRUSH_LIMIT),crushWork=new Float64Array(KIND_PROPS.length);
   let crushDepth=new Float64Array(4096);
   let crushMin=0;
   function projectLayers(b,indices,count,lnx,lny,lnz){
@@ -3657,7 +3665,7 @@ void main(){
     const vs=b.vs,energy=im.energy*share;
     const fill=b.activeN*vs*vs*vs/(8*b.halfX*b.halfY*b.halfZ);
     const resistance=CRUSH_WORK*(1+8*fill*fill);
-    const limit=min(4500,b.activeN-8);
+    const limit=min(CRUSH_LIMIT,b.activeN-8);
     if(limit<40)return 0;
     const R=b.R;
     const lnx=R[0]*nx+R[3]*ny+R[6]*nz,lny=R[1]*nx+R[4]*ny+R[7]*nz,lnz=R[2]*nx+R[5]*ny+R[8]*nz;
@@ -3678,16 +3686,19 @@ void main(){
     if(acc<40)return 0;
     const spent=work/energy;
     /* Rubble: a few cube neighbourhoods of the crushed layers break away. */
-    let rubble=0;
-    crushRubble.length=0;
+    // Partition in lattice order. Every cell below the cutoff will be
+    // released as rubble or crushed, so mass integration can reuse the
+    // survivors without a second pass over the entire falling section.
+    let rubble=0,crushed=0,kept=0;
     for(let k=0;k<count;k++){
       const i=indices[k];
-      if(crushDepth[i]-lo<cutoff)crushRubble.push(i);
+      if(crushDepth[i]-lo<cutoff)crushRubble[crushed++]=i;
+      else indices[kept++]=i;
     }
     if(dynamicBodies.length<MAX_BODIES-60){
       const reach=max(1,Math.round(0.45/vs));
-      for(let p=0;p<RUBBLE_PER_CRUSH&&crushRubble.length;p++){
-        const seed=crushRubble[floor(rand()*crushRubble.length)];
+      for(let p=0;p<RUBBLE_PER_CRUSH&&crushed;p++){
+        const seed=crushRubble[floor(rand()*crushed)];
         if(!vox[seed])continue;
         const sx=seed%bnx,sz=((seed/bnx)|0)%bnz,sy=(seed/layer)|0;
         const cells=[];
@@ -3719,7 +3730,7 @@ void main(){
     // collision boxes or integrity bonds. Keep the individual edit order
     // for chips and connectivity, but notify the body just once.
     const seeds=b.editSeedsFrom||(b.editSeedsFrom=[]),tint=b.tint,dmg=b.dmg;
-    for(let k=0;k<crushRubble.length;k++){
+    for(let k=0;k<crushed;k++){
       const i=crushRubble[k];
       if(!vox[i])continue;
       if(removed%chipEvery===0&&chips<160){
@@ -3738,6 +3749,7 @@ void main(){
       b.activeN-=removed;b.damaged=b.massDirty=b.pointsDirty=true;
       editBodies.add(b);
     }
+    b.indexCount=kept;
     destroyedPending+=removed;
     /* The section keeps the share of its approach the crushing did not use. */
     const pre=b.preVel;
@@ -4002,7 +4014,7 @@ void main(){
     if(!c){c={a:null,b:null,ext:null,sb:null,si:-1,px:0,py:0,pz:0,nx:0,ny:0,nz:0,depth:0,vn:0,
       rax:0,ray:0,raz:0,rbx:0,rby:0,rbz:0,t1x:0,t1y:0,t1z:0,t2x:0,t2y:0,t2z:0,
       kn:0,kt1:0,kt2:0,jn:0,jt1:0,jt2:0,target:0,mu:0,ima:0,imb:0,lax:0,lay:0,laz:0,
-      fresh:true,key:0,ia:null,ib:null};contacts.push(c);}
+      fresh:true,key:0,ia:null,ib:null,vb:null,wb:null,restitution:0,bias:0,jp:0};contacts.push(c);}
     contactCount++;
     return c;
   }
@@ -4014,9 +4026,7 @@ void main(){
     if(ext)return -ext.id;
     return other?other.id:0;
   }
-  function findWarm(a,key,lx,ly,lz){
-    const perBody=contactCache.get(a.id);if(!perBody)return null;
-    const list=perBody.get(key);if(!list)return null;
+  function findWarm(list,lx,ly,lz){
     let best=null,bestD=0.0016;
     for(let k=0;k<list.length;k+=6){
       const dx=list[k]-lx,dy=list[k+1]-ly,dz=list[k+2]-lz,d=dx*dx+dy*dy+dz*dz;
@@ -4038,12 +4048,13 @@ void main(){
       rawLocal=new Float64Array(rawCount*6);rawWarm=new Float64Array(rawCount*6);rawHasWarm=new Uint8Array(rawCount*2);
     }
     const R=a.R,px=a.pos.x,py=a.pos.y,pz=a.pos.z;
+    const previous=contactCache.get(a.id),cached=previous&&previous.get(key);
     let warmCount=0;
     for(let k=0;k<rawCount;k++){
       const o=k*RAW_STRIDE,dx=raw[o]-px,dy=raw[o+1]-py,dz=raw[o+2]-pz;
       const lx=R[0]*dx+R[3]*dy+R[6]*dz,ly=R[1]*dx+R[4]*dy+R[7]*dz,lz=R[2]*dx+R[5]*dy+R[8]*dz;
       rawLocal[k*3]=lx;rawLocal[k*3+1]=ly;rawLocal[k*3+2]=lz;
-      const warm=findWarm(a,key,lx,ly,lz);
+      const warm=cached&&findWarm(cached,lx,ly,lz);
       if(warm){rawHasWarm[k]=1;rawWarm[k*3]=warm[0];rawWarm[k*3+1]=warm[1];rawWarm[k*3+2]=warm[2];warmCount++;}
       else rawHasWarm[k]=0;
     }
@@ -4072,12 +4083,13 @@ void main(){
         chosen[n++]=deepest;reduceDist[deepest]=-1;
       }
       const updateFrom=s=>{
-        const lo=s*RAW_STRIDE;
+        const lo=s*RAW_STRIDE,x=raw[lo],y=raw[lo+1],z=raw[lo+2];
+        const nx=raw[lo+3],ny=raw[lo+4],nz=raw[lo+5];
         for(let k=0;k<rawCount;k++){
           if(reduceDist[k]<0)continue;
           const o=k*RAW_STRIDE;
-          const dx=raw[o]-raw[lo],dy=raw[o+1]-raw[lo+1],dz=raw[o+2]-raw[lo+2];
-          const dn=1-(raw[o+3]*raw[lo+3]+raw[o+4]*raw[lo+4]+raw[o+5]*raw[lo+5]);
+          const dx=raw[o]-x,dy=raw[o+1]-y,dz=raw[o+2]-z;
+          const dn=1-(raw[o+3]*nx+raw[o+4]*ny+raw[o+5]*nz);
           const d=sqrt(dx*dx+dy*dy+dz*dz)+dn*2+raw[o+6]*0.5;
           if(d<reduceDist[k])reduceDist[k]=d;
         }
@@ -4087,7 +4099,8 @@ void main(){
         let best=-1,bestD=1e-6;
         for(let k=0;k<rawCount;k++)if(reduceDist[k]>bestD){bestD=reduceDist[k];best=k;}
         if(best<0)break;
-        chosen[n++]=best;reduceDist[best]=-1;updateFrom(best);
+        chosen[n++]=best;reduceDist[best]=-1;
+        if(n<limit)updateFrom(best);
       }
     }
     for(let s2=0;s2<n;s2++){
@@ -4489,6 +4502,9 @@ void main(){
         const vn=rvx*c.nx+rvy*c.ny+rvz*c.nz;
         let dj=(c.target-vn)*c.kn;
         const jn=max(0,c.jn+dj);dj=jn-c.jn;c.jn=jn;
+        // With no normal load the friction cone has zero radius. A
+        // previous tangential impulse still has to be unwound in full.
+        if(jn===0&&dj===0&&c.jt1===0&&c.jt2===0)continue;
         if(dj!==0){
           applyContactImpulse(c,c.nx*dj,c.ny*dj,c.nz*dj);
           rvx=va.x+wa.y*c.raz-wa.z*c.ray-(vb.x+wb.y*c.rbz-wb.z*c.rby);

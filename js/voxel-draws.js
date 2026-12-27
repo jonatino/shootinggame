@@ -167,7 +167,7 @@ mat4 matrixAt(int i){
     if(mesh.isInstancedMesh)mesh.count=end;
     else mesh.geometry.setDrawRange(start,end-start);
   }
-  function consider(mesh,inView){
+  function consider(mesh,inView,worldSphere){
     if(!mesh.visible||!mesh.castShadow||mesh.material.transparent||mesh.geometry.index.count>6*2048)return;
     let p=records.get(mesh);
     const g=mesh.geometry;
@@ -175,7 +175,7 @@ mat4 matrixAt(int i){
       p={mesh,geometry:g,version:g.index.version,packed:false,first:frame};
       records.set(mesh,p);
     }
-    p.seen=frame;p.inView=inView;
+    p.seen=frame;p.inView=inView;p.worldSphere=worldSphere;
     if(!p.packed&&(frame===1||frame-p.first>=8))candidates.push(p);
   }
   function attached(mesh){
@@ -227,9 +227,9 @@ mat4 matrixAt(int i){
         }
         remaining++;
         const world=m.matrixWorld;
-        if(actors||shadows)sphere.copy(m.geometry.boundingSphere).applyMatrix4(world);
-        if(actors)p.inView=!m.frustumCulled||frustum.intersectsSphere(sphere);
-        const inShadow=shadows&&(!m.frustumCulled||shadowFrustum.intersectsSphere(sphere));
+        const bounds=p.worldSphere||sphere.copy(m.geometry.boundingSphere).applyMatrix4(world);
+        if(actors)p.inView=!m.frustumCulled||frustum.intersectsSphere(bounds);
+        const inShadow=shadows&&(!m.frustumCulled||shadowFrustum.intersectsSphere(bounds));
         if(p.inView){
           first=Math.min(first,p.start);end=Math.max(end,p.end);
           mv.multiplyMatrices(view.matrixWorldInverse,world).toArray(data,o);
@@ -260,9 +260,106 @@ mat4 matrixAt(int i){
     if(rows)palette.needsUpdate=true;
     frame++;
   }
+  // Collect consecutive runs in Three's back-to-front order. Unrelated
+  // transparent meshes (including faded walls) split runs. All three
+  // effects are unshadowed scene children with their own colour and fade.
+  const effectRuns=new Map(),transparent=[],depthPoint=new THREE.Vector3();
+  const batchSize=32;
+  function effectBatch(source){
+    const g=source.geometry.clone(),material=source.material.clone();
+    const color=new THREE.InstancedBufferAttribute(new Float32Array(4*batchSize),4);
+    g.setAttribute('effectColor',color.setUsage(THREE.DynamicDrawUsage));
+    const lit=material.isMeshLambertMaterial;
+    const normals=lit?new THREE.InstancedInterleavedBuffer(new Float32Array(9*batchSize),9):null;
+    if(lit){
+      normals.setUsage(THREE.DynamicDrawUsage);
+      for(let i=0;i<3;i++)g.setAttribute('effectN'+i,new THREE.InterleavedBufferAttribute(normals,3,i*3));
+    }
+    material.color.setHex(0xffffff);material.opacity=1;
+    material.onBeforeCompile=shader=>{
+      // Upload the original model-view and normal matrices. Multiplying
+      // the view in the shader instead loses precision on distant shots.
+      shader.vertexShader='attribute vec4 effectColor; flat varying vec4 tint;\n'+
+        (lit?'attribute vec3 effectN0,effectN1,effectN2;\n':'')+shader.vertexShader
+        .replace('#include <defaultnormal_vertex>',
+          'vec3 transformedNormal=mat3(effectN0,effectN1,effectN2)*objectNormal;')
+        .replace('#include <project_vertex>',`
+          tint=effectColor;
+          vec4 mvPosition=instanceMatrix*vec4(transformed,1.0);
+          gl_Position=projectionMatrix*mvPosition;`);
+      shader.fragmentShader='flat varying vec4 tint;\n'+shader.fragmentShader
+        .replace('#include <color_fragment>','diffuseColor*=tint;');
+    };
+    const mesh=new THREE.InstancedMesh(g,material,batchSize);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled=false;mesh.matrixAutoUpdate=false;mesh.raycast=()=>{};
+    scene.add(mesh);
+    return {mesh,normals,color};
+  }
+  // Let the offscreen city pass compile each variant and allocate its
+  // instance buffers. No live effect is spawned during loading.
+  function primeEffect(source){
+    const first=effectBatch(source);
+    first.mesh.count=0;
+    effectRuns.set(source.geometry,{used:1,batches:[first]});
+  }
+  function effectOrder(a,b){return b.depth-a.depth||a.mesh.id-b.mesh.id;}
+  function submitEffects(view,projection,frustum,hidden){
+    let n=0;
+    function collect(m){
+      if(!m.visible)return;
+      // Intact voxel surfaces are opaque. Their glass draws later at
+      // renderOrder 2. Only camera-faded walls can interrupt this pass.
+      if(m.userData.voxelBody&&!m.userData.voxelBody.faded)return;
+      if(m.material&&m.material.transparent&&m.material.visible&&!m.renderOrder){
+        const kind=m.userData.bulletEffectKind||m.userData.particleMaterialKind;
+        const effect=m.parent===scene&&(kind==='smoke'||kind==='spark'||kind==='tracer'||kind==='enemyTracer');
+        if(!effect||(!m.frustumCulled||frustum.intersectsObject(m))){
+          const item=transparent[n]||(transparent[n]={});
+          item.mesh=m;item.effect=effect;
+          item.depth=depthPoint.setFromMatrixPosition(m.matrixWorld).applyMatrix4(projection).z;
+          n++;
+        }
+      }
+      for(let i=0;i<m.children.length;i++)collect(m.children[i]);
+    }
+    collect(scene);
+    transparent.length=n;
+    transparent.sort(effectOrder);
+    for(let i=0;i<n;){
+      const first=transparent[i++];if(!first.effect)continue;
+      const start=i-1,source=first.mesh;
+      while(i<n&&i-start<batchSize&&transparent[i].effect&&transparent[i].mesh.geometry===source.geometry)i++;
+      // A tie at a boundary depends on the original object ids.
+      if(i-start<3||(start&&transparent[start-1].depth===first.depth)||
+         (i<n&&transparent[i-1].depth===transparent[i].depth))continue;
+      let pool=effectRuns.get(source.geometry);
+      if(!pool){pool={used:0,batches:[]};effectRuns.set(source.geometry,pool);}
+      if(pool.used===pool.batches.length)pool.batches.push(effectBatch(source));
+      const {mesh,normals,color}=pool.batches[pool.used++];
+      mesh.visible=true;mesh.count=i-start;mesh.matrixWorld.copy(source.matrixWorld);
+      for(let j=start;j<i;j++){
+        const m=transparent[j].mesh,k=j-start,{r,g,b}=m.material.color;
+        mv.multiplyMatrices(view.matrixWorldInverse,m.matrixWorld);
+        mesh.setMatrixAt(k,mv);
+        color.setXYZW(k,r,g,b,m.material.opacity);
+        if(normals)normal.getNormalMatrix(mv).toArray(normals.array,k*9);
+        m.visible=false;hidden.push(m);
+      }
+      mesh.instanceMatrix.updateRange.count=mesh.count*16;
+      color.updateRange.count=mesh.count*4;
+      mesh.instanceMatrix.needsUpdate=color.needsUpdate=true;
+      if(normals){normals.updateRange.count=mesh.count*9;normals.needsUpdate=true;}
+    }
+    // Pooled records must not retain detached dust or obsolete chunk grids.
+    for(const item of transparent)item.mesh=null;
+  }
   function restore(){
+    for(const pool of effectRuns.values()){
+      while(pool.used)pool.batches[--pool.used].mesh.visible=false;
+    }
     for(const p of masked)p.mesh.layers.mask=p.mask;
     masked.length=0;
   }
-  return {consider,submit,restore,addActors,addRig};
+  return {consider,submit,primeEffect,submitEffects,restore,addActors,addRig};
 }

@@ -113,3 +113,70 @@ test('batched voxel surfaces and actor pivots match individual color and shadow 
     }
   }finally{await runtime.close();}
 });
+
+test('consecutive tracer, spark and dust draws preserve blending across transparent objects',async t=>{
+  const rt=await openGamePage({seed:8151});
+  try{
+    const data=await rt.page.evaluate(()=>{
+      __browserGameTest.pause();
+      const world=new THREE.Scene(),draws=createVoxelDraws(renderer,world);
+      if(!draws)return null;
+      const view=new THREE.PerspectiveCamera(55,16/9,0.1,50);
+      view.position.set(0,0,5);view.updateMatrixWorld();
+      const projection=new THREE.Matrix4().multiplyMatrices(view.projectionMatrix,view.matrixWorldInverse);
+      const frustum=new THREE.Frustum().setFromProjectionMatrix(projection);
+      world.add(new THREE.AmbientLight(0xffffff,0.4));
+      const lamp=new THREE.PointLight(0xffffaa,1,15);
+      lamp.position.set(1,1,3);world.add(lamp);
+      const particles=[];
+      for(let i=0;i<32;i++){
+        const kind=['smoke','spark','tracer','enemyTracer'][i>>3];
+        const m=kind==='smoke'?makeParticleMesh(geoSmoke,'smoke',0x776d61):acquireBulletEffect(kind);
+        m.position.set((i%4-1.5)*0.12,(i%7-3)*0.08,(i-16)*0.08);
+        m.rotation.z=i*0.2;
+        m.scale.setScalar(1+i%3*0.15);m.material.opacity=0.11+(i%7)*0.06;
+        particles.push(m);world.add(m);
+      }
+      const pane=new THREE.Mesh(new THREE.PlaneGeometry(3,2),
+        new THREE.MeshBasicMaterial({color:0x2277aa,transparent:true,opacity:0.45,depthWrite:false}));
+      pane.position.z=-1;world.add(pane);
+      const target=new THREE.WebGLRenderTarget(480,270);
+      const plain=new Uint8Array(480*270*4),packed=new Uint8Array(plain.length);
+      renderer.setRenderTarget(target);
+      const capture=pixels=>{
+        renderer.render(world,view);
+        renderer.readRenderTargetPixels(target,0,0,480,270,pixels);
+        return renderer.info.render.calls;
+      };
+      const compare=()=>{
+        const original=capture(plain),hidden=[];
+        world.autoUpdate=false;
+        draws.submitEffects(view,projection,frustum,hidden);
+        const grouped=capture(packed);
+        draws.restore();
+        for(const m of hidden)m.visible=true;
+        world.autoUpdate=true;
+        let errors=0,peak=0;
+        for(let i=0;i<packed.length;i++){
+          const d=Math.abs(plain[i]-packed[i]);
+          if(d>1)errors++;
+          peak=Math.max(peak,d);
+        }
+        return {original,grouped,errors,peak};
+      };
+      const frames=[compare()];
+      pane.position.z=0.44;particles[11].visible=false;
+      particles[8].position.set(15,0,0);particles[3].material.opacity=0.55;
+      frames.push(compare());
+      target.dispose();renderer.setRenderTarget(null);
+      return {frames,safety:__browserInputSafety.state()};
+    });
+    assert.deepEqual(rt.errors,[]);
+    if(!data)return t.skip('WebGL2 vertex textures unavailable');
+    assert.equal(data.safety.requests,0);assert.equal(data.safety.nativeLocked,false);
+    for(const f of data.frames){
+      assert.ok(f.grouped<f.original/2,JSON.stringify(f));
+      assert.equal(f.errors,0,JSON.stringify(f));
+    }
+  }finally{await rt.close();}
+});

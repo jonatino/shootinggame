@@ -204,6 +204,30 @@ test('blast cover is sampled before destruction and shields actors as well as th
   assert.ok(result.hp>=98,'cover should greatly reduce self splash');
 });
 
+test('distant explosions skip the player cover ray and nearby ones stop at the first barrier',()=>{
+  const runtime=createRuntime({gameplay:true,seed:617});
+  const result=runtime.json(`(()=>{
+    player.pos.set(0,0,0);
+    const barriers=[0.5,1].map(z=>{
+      const mesh=new THREE.Mesh(new THREE.BoxGeometry(2,2,0.1));
+      mesh.position.set(0,1,z);
+      mesh.updateMatrixWorld(true);
+      return mesh;
+    });
+    let queries=0,casts=0;
+    getCameraOccluderCandidates=()=>{queries++;return barriers;};
+    for(const barrier of barriers){
+      const raycast=barrier.raycast;
+      barrier.raycast=function(ray,hits){casts++;raycast.call(this,ray,hits);};
+    }
+    explode(V(0,1,60));
+    const distant={queries,casts};
+    explode(V(0,1,1.5));
+    return {distant,queries,casts};
+  })()`);
+  assert.deepEqual(result,{distant:{queries:0,casts:0},queries:1,casts:1});
+});
+
 test('respawn clears traversal and held input, with brief protection from queued hits',()=>{
   const runtime=createRuntime({gameplay:true,seed:616});
   const result=runtime.json(`(()=>{

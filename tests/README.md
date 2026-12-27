@@ -70,9 +70,11 @@ count, simulated time and final state as well as the timing percentiles.
 To investigate intermittent stalls, prefix either browser profile with
 `GAME_TEST_TRACE=1`. For example, run
 `GAME_TEST_TRACE=1 npm run test:rapid-fire-perf -- trace - fire fixed120`.
-Each frame's `drawTrace` in the JSON includes elapsed time and Chromium
-main-thread CPU time in milliseconds during render submission. A large gap
-indicates time blocked or descheduled. The `gc` and `commandWait` flags
+Each frame's `frameTrace` in the JSON includes elapsed time and Chromium
+main-thread CPU time in milliseconds from the start of the replay step through
+render submission. Subtract `drawTrace.threadMs` from `frameTrace.threadMs`
+to isolate CPU work before drawing. A large gap between elapsed and CPU
+time indicates time blocked or descheduled. The `gc` and `commandWait` flags
 indicate overlapping GC or WebGL command waits on that thread. `commandWaitMs`
 counts the time spent waiting for command-buffer space or a reply, with
 overlapping events counted once. The thread clock excludes time spent waiting.
@@ -81,8 +83,9 @@ This diagnostic adds overhead. Use untraced runs for performance comparisons.
 The guarded `browser-voxel-draws.test.cjs` compares individual and grouped
 draws in the same WebGL render target. It checks moving surfaces, actor
 pivots, a batched parent with a transparent child, a material change,
-a fresh cut, visibility changes and shadows, allowing one level of
-rounding per color channel. It also checks that the grouped path reduces
+a fresh cut, visibility changes, shadows and transparent effects interleaved
+with other translucent meshes, allowing one level of rounding per color
+channel. It also checks that the grouped path reduces
 draw calls. WebGL2 reads a shared Float32 texture of per-part matrices. WebGL1 uses individual draws.
 
 ## Scenario rules

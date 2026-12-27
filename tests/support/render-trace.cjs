@@ -2,7 +2,7 @@
 
 // Chromium reports a full command buffer separately from synchronous
 // replies. These events often nest, so count the union of their spans.
-function summarizeDraw(a,b,events){
+function summarizeSpan(a,b,events){
   const trace={elapsedMs:(b.ts-a.ts)/1000,threadMs:(b.tts-a.tts)/1000,
     gc:false,commandWait:false,commandWaitMs:0};
   let end=a.ts;
@@ -37,6 +37,11 @@ async function startRenderTrace(cdp,page,probeName){
   // screen refresh) so marker indices always match the sample indices.
   await page.evaluate(probeName=>{
     const probe=window[probeName];
+    const step=probe.step;
+    probe.step=function(dt,time){
+      performance.mark('game.draw.'+this.frames.length+'.step');
+      return step.call(this,dt,time);
+    };
     probe.draw=function(){
       const name='game.draw.'+this.frames.length;
       performance.mark(name);
@@ -50,13 +55,16 @@ async function startRenderTrace(cdp,page,probeName){
     await cdp.send('Tracing.end');
     const {dataLossOccurred}=await complete;
     if(dataLossOccurred)throw Error('Incomplete Chromium trace');
-    if(marks.size!==frames.length*2)throw Error('Expected one traced draw per replay frame');
+    if(marks.size!==frames.length*3)throw Error('Expected one traced step and draw per replay frame');
     events.sort((a,b)=>a.ts-b.ts);
     for(let i=0;i<frames.length;i++){
+      const start=marks.get('game.draw.'+i+'.step');
       const a=marks.get('game.draw.'+i),b=marks.get('game.draw.'+i+'.end');
-      if(!a||!b||a.tid!==b.tid||!Number.isFinite(a.tts)||!Number.isFinite(b.tts))
+      if(!start||!a||!b||start.tid!==a.tid||a.tid!==b.tid||
+         !Number.isFinite(start.tts)||!Number.isFinite(a.tts)||!Number.isFinite(b.tts))
         throw Error('Chromium did not supply matching render-thread timestamps at frame '+i);
-      frames[i].drawTrace=summarizeDraw(a,b,events);
+      frames[i].frameTrace=summarizeSpan(start,b,events);
+      frames[i].drawTrace=summarizeSpan(a,b,events);
     }
   };
 }

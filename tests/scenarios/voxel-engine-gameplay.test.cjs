@@ -14,6 +14,38 @@ function dropBody(x,y,z,w,h,d,kind){
   return voxelPhysics.chunks[voxelPhysics.chunks.length-1];
 }`;
 
+test('cached shadow bounds follow a moving, recentered, remeshed or transferred chunk',()=>{
+  const runtime=createRuntime({gameplay:true,seed:5106});
+  const checks=runtime.json(`(()=>{${helpers}
+    const a=dropBody(0,8,0,2,1,1),b=dropBody(4,8,0,1,1,1);
+    const surface=a.inner.children.find(m=>m.castShadow);
+    function matches(body){
+      prepareVoxelPose(body.mesh,body);
+      const sphere=prepareVoxelSurface(surface,body);
+      const root=new THREE.Matrix4().compose(body.mesh.position,body.mesh.quaternion,body.mesh.scale);
+      const world=root.multiply(body.inner.matrix);
+      const expected=surface.geometry.boundingSphere.clone().applyMatrix4(world);
+      return surface.matrixWorld.equals(world)&&sphere.equals(expected);
+    }
+    const out=[matches(a)],revision=a.drawPose.revision;
+    out.push(matches(a),revision===a.drawPose.revision);
+    a.mesh.position.z+=1;
+    a.mesh.rotateY(0.7);
+    out.push(matches(a));
+    a.inner.position.x+=0.5;
+    a.inner.updateMatrix();
+    a.mesh.updateMatrixWorld(true);
+    out.push(matches(a));
+    surface.geometry.boundingSphere.radius+=0.25;
+    surface.geometry.index.needsUpdate=true;
+    out.push(matches(a));
+    b.inner.add(surface);
+    out.push(matches(b));
+    return out;
+  })()`);
+  assert.ok(checks.every(Boolean),JSON.stringify(checks));
+});
+
 test('the player stands on loose rubble and is pushed out of a moving section',()=>{
   const runtime=createRuntime({gameplay:true,seed:5101});
   const result=runtime.json(`(()=>{${helpers}

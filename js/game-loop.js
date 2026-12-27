@@ -174,7 +174,7 @@ function updatePerformanceHud(frameMs,now){
 // Cull only when the entire bounding sphere swept along the sunlight
 // misses the view. A shadow from behind the camera can still be visible.
 const renderFrustum=new THREE.Frustum(),viewProjection=new THREE.Matrix4();
-const sunlight=V(),hiddenForRender=[],casterSphere=new THREE.Sphere();
+const sunlight=V(),hiddenForRender=[];
 // All casters share the same light direction and camera planes. Test
 // the camera sphere and its padded shadow sweep in one pass.
 const lightSlopes=new Float64Array(6);
@@ -200,6 +200,35 @@ if(voxelDraws){
   voxelDraws.addActors([...enemies,...dummies]);
   voxelDraws.addRig(guy);
   for(const v of vehicles)if(!v.spec.military)voxelDraws.addRig(v.mesh);
+}
+// Cache only the world-space data shared by both passes. Camera and sun
+// culling still run every frame. A newly split chunk can carry its old mesh
+// into a different body, and a remesh can reuse the same geometry object.
+function prepareVoxelPose(root,body){
+  const inner=body.inner;
+  if(body.isStatic)return; // The static grid and its offset never move.
+  const pose=body.drawPose||(body.drawPose={position:V(),offset:V(),q:new THREE.Quaternion(),revision:0});
+  if(pose.revision&&!inner.matrixWorldNeedsUpdate&&pose.position.equals(root.position)&&
+     pose.q.equals(root.quaternion)&&pose.offset.equals(inner.position))return;
+  root.updateWorldMatrix(false,false);
+  inner.updateWorldMatrix(false,false);
+  inner.matrixWorldNeedsUpdate=false;
+  pose.position.copy(root.position);pose.q.copy(root.quaternion);pose.offset.copy(inner.position);
+  pose.revision++;
+}
+function prepareVoxelSurface(mesh,body){
+  const geometry=mesh.geometry,version=geometry.index.version;
+  const revision=body.isStatic?0:body.drawPose.revision;
+  const cached=mesh.userData;
+  if(cached.grid===body.id&&cached.revision===revision&&
+      cached.geometryId===geometry.id&&cached.version===version&&
+      (!mesh.castShadow||cached.sphere))return cached.sphere;
+  mesh.matrixWorld.copy(body.inner.matrixWorld);
+  cached.grid=body.id;cached.revision=revision;
+  cached.geometryId=geometry.id;cached.version=version;
+  if(!mesh.castShadow){cached.sphere=null;return;}
+  const sphere=cached.sphere||(cached.sphere=new THREE.Sphere());
+  return sphere.copy(geometry.boundingSphere).applyMatrix4(mesh.matrixWorld);
 }
 const voxelRoots=[];
 scene.autoUpdate=false;
@@ -232,18 +261,16 @@ scene.onBeforeRender=(renderer,world,view)=>{
     }
     // Every chunk has an identity local transform. Its parent contains
     // the lattice scale and origin shared by all surfaces on the body.
-    if(!body.isStatic)root.updateWorldMatrix(false,false);
-    body.inner.updateWorldMatrix(false,false);
+    prepareVoxelPose(root,body);
     voxelRoots.push(root);
     for(const mesh of body.inner.children){
       if(!mesh.visible)continue;
-      mesh.matrixWorld.copy(body.inner.matrixWorld);
+      const casterSphere=prepareVoxelSurface(mesh,body);
       if(!mesh.castShadow)continue;
-      casterSphere.copy(mesh.geometry.boundingSphere).applyMatrix4(mesh.matrixWorld);
       // Include a two-texel PCF footprint on the directional shadow map.
       const visibility=casterVisibility(casterSphere.center,casterSphere.radius,padding,range);
       if(visibility!==CASTER_HIDDEN){
-        if(voxelDraws)voxelDraws.consider(mesh,visibility===CASTER_VISIBLE);
+        if(voxelDraws)voxelDraws.consider(mesh,visibility===CASTER_VISIBLE,casterSphere);
         continue;
       }
       hiddenForRender.push(mesh);mesh.visible=false;
@@ -259,6 +286,8 @@ scene.onBeforeRender=(renderer,world,view)=>{
     if(i===surfaces.length){root.visible=false;hiddenForRender.push(root);}
   }
   voxelRoots.length=0;
+  if(voxelDraws&&renderer.sortObjects&&bulletLines.length>=4)
+    voxelDraws.submitEffects(view,viewProjection,renderFrustum,hiddenForRender);
 };
 scene.onAfterRender=()=>{
   if(voxelDraws)voxelDraws.restore();
@@ -321,15 +350,26 @@ function primeDestruction(){
   const wall=scratch.registerBuilding({x:0,y:6,z:0,width:10,height:12,depth:8,voxelSize:0.25});
   const p=V(0,1,4);
   scratch.prepareDraws();
-  scratch.damageAt(wall,p,2,V(0,0,-1));
+  for(let i=0;i<3;i++)scratch.damageAt(wall,p,2,V(0,0,-1));
   scratch.explode(p,{radius:2.6,power:1.1});
-  scratch.syncVisuals();
+  // Run the first collision and particle upload paths on scratch data.
+  scratch.update(scratch.physicsStep);
   scratch.prepareDraws();
 }
 
 // The chase camera only submits part of the city. Upload the remaining
 // surfaces once behind the play gate, without replacing the visible frame.
 function primeCity(){
+  if(voxelDraws){
+    for(const kind of ['tracer','spark']){
+      const line=acquireBulletEffect(kind);
+      voxelDraws.primeEffect(line);
+      releaseBulletEffect(line);
+    }
+    const dust=makeParticleMesh(geoSmoke,'smoke',0x776d61);
+    voxelDraws.primeEffect(dust);
+    releaseParticle(dust);
+  }
   const view=new THREE.OrthographicCamera(-150,150,150,-150,0.1,500);
   view.position.set(0,190,0);view.up.set(0,0,-1);view.lookAt(0,0,0);
   const previous=renderer.getRenderTarget(),target=new THREE.WebGLRenderTarget(4,4);

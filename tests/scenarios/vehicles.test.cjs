@@ -3,6 +3,32 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {createRuntime}=require('../support/game-runtime.cjs');
 
+test('a dispersed fleet reuses the grid and still detects a new vehicle collision',()=>{
+  const runtime=createRuntime({gameplay:true,seed:1714});
+  try{
+    const result=runtime.json(`(()=>{
+      const a=createVehicle('car',0,0),b=createVehicle('car',20,0);
+      player.pos.set(0,0,0);
+      const first=resolveActiveChunkPairs(false,true);
+      const separated=activeContactPairsA.length===0&&!getPlayerActiveChunkCandidates().includes(b.mesh);
+      b.mesh.position.x+=0.01;
+      updateChunkBounds(b.body);
+      const reused=resolveActiveChunkPairs(false,true)===first;
+      b.mesh.position.x=0.8;
+      updateChunkBounds(b.body);
+      const moved=resolveActiveChunkPairs(false,true)!==first;
+      const hit=activeContactPairsA[0]===a.body&&activeContactPairsB[0]===b.body;
+      player.pos.copy(b.mesh.position);
+      const visibleToPlayer=getPlayerActiveChunkCandidates().includes(b.mesh);
+      chunks.reverse();
+      rebuildActiveChunkGrid();
+      const reordered=b.body._activeGridIndex===0&&a.body._activeGridIndex===1;
+      return {separated,reused,moved,hit,visibleToPlayer,reordered};
+    })()`);
+    assert.ok(Object.values(result).every(Boolean),JSON.stringify(result));
+  }finally{runtime.close();}
+});
+
 test('military vehicles render detailed voxel assemblies instead of the old solid models',()=>{
   const runtime=createRuntime({gameplay:true,seed:1713});
   try{

@@ -325,10 +325,6 @@ function blastExposure(epicenter,dObj){
   return blockers?Math.pow(0.38,blockers):1;
 }
 
-function blastExposureToPlayer(epicenter){
-  blastPlayerTarget.set(player.pos.x,player.pos.y+1.0,player.pos.z);
-  return blastExposureToPoint(epicenter,blastPlayerTarget);
-}
 function blastExposureToPoint(epicenter,target){
   blastRayDir.subVectors(target,epicenter);
   const distance=blastRayDir.length();
@@ -339,19 +335,14 @@ function blastExposureToPoint(epicenter,target){
   const origin=blastTarget.copy(epicenter).addScaledVector(blastRayDir,0.015);
   rc.set(origin,blastRayDir);rc.far=Math.max(0.01,distance-0.03);rc.near=0;
   blastWorldHits.length=0;
-  const hits=rc.intersectObjects(getCameraOccluderCandidates(
-    origin,blastRayDir,rc.far),false,blastWorldHits);
-  let blockers=0;
-  for(const hit of hits){
-    const object=hit.object;
-    if(object===ground)continue;
-    /* A moving/settled fracture cell is still real cover. Count the first
-       solid barrier and stop; multiple translucent overlaps should not make
-       the player completely immune. */
-    blockers++;
-    if(blockers>=1)break;
+  // Any barrier on the segment gives the same protection. Stop on the
+  // first one, including loose rubble, without sorting hits across bodies.
+  for(const mesh of getCameraOccluderCandidates(origin,blastRayDir,rc.far)){
+    if(mesh===ground)continue;
+    rc.intersectObject(mesh,false,blastWorldHits);
+    if(blastWorldHits.length)return 0.22;
   }
-  return blockers?0.22:1;
+  return 1;
 }
 
 function fireRocket(start,dir){
@@ -377,7 +368,9 @@ function explode(epicenter,blastProfile){
   const R=RPG_BLAST_RADIUS*Math.max(0.5,(blast.radius||2.5)/2.5);
   /* Cover is sampled before this explosion removes it. The same rule applies
      to enemies and the player, including a wall destroyed by this very hit. */
-  const playerExposure=blastExposureToPlayer(epicenter);
+  blastPlayerTarget.set(player.pos.x,player.pos.y+1.0,player.pos.z);
+  const pDist=blastPlayerTarget.distanceTo(epicenter);
+  const playerExposure=pDist<RPG_SELF_DAMAGE_RADIUS?blastExposureToPoint(epicenter,blastPlayerTarget):0;
   actorBlastExposures.clear();
   for(const actors of [enemies,dummies])for(const actor of actors){
     if(!actor.alive||actor.pos.distanceToSquared(epicenter)>R*R)continue;
@@ -435,8 +428,6 @@ function explode(epicenter,blastProfile){
     d.tilt=Math.min(1.5,d.tilt+0.8*(1-dist/R));
     damageVoxelActorFromBlast(d,epicenter,dmg,blastForce);
   }
-  blastPlayerTarget.set(player.pos.x,player.pos.y+1.0,player.pos.z);
-  const pDist=blastPlayerTarget.distanceTo(epicenter);
   if(pDist<RPG_SELF_DAMAGE_RADIUS){
     const dmg=Math.round(RPG_SELF_DAMAGE*(1-pDist/RPG_SELF_DAMAGE_RADIUS)*playerExposure);
     damagePlayer(dmg);

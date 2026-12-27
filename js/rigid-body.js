@@ -798,11 +798,25 @@ function findObbContact(a,b){
   return satBestOverlap;
 }
 
+// The player also queries this grid. Keep the exact bucket order and
+// membership while bodies move within cells, even between solver passes.
+const activeGridSpans=[];
 function rebuildActiveChunkGrid(){
-  /* The broadphase is rebuilt once per solver pass because contacts move OBBs.
-     Recycle its short-lived bucket arrays instead of allocating a new array
-     for every occupied grid cell during every fixed-step iteration. This keeps
-     the exact candidate set while removing a large source of collapse-time GC. */
+  let changed=chunks.length!==activeGridSpans.length;
+  for(let i=0;i<chunks.length;i++){
+    const c=chunks[i],body=c.userData;
+    const minX=Math.floor((body.minX-0.04)/ACTIVE_CHUNK_GRID_CELL);
+    const maxX=Math.floor((body.maxX+0.04)/ACTIVE_CHUNK_GRID_CELL);
+    const minZ=Math.floor((body.minZ-0.04)/ACTIVE_CHUNK_GRID_CELL);
+    const maxZ=Math.floor((body.maxZ+0.04)/ACTIVE_CHUNK_GRID_CELL);
+    const span=activeGridSpans[i]||(activeGridSpans[i]={});
+    if(span.mesh===c&&body._activeGridIndex===i&&span.minX===minX&&span.maxX===maxX&&
+       span.minZ===minZ&&span.maxZ===maxZ)continue;
+    span.mesh=c;span.minX=minX;span.maxX=maxX;span.minZ=minZ;span.maxZ=maxZ;
+    changed=true;
+  }
+  if(!changed)return activeChunkGridStamp;
+  activeGridSpans.length=chunks.length;
   for(const bucket of activeChunkGrid.values()){
     bucket.length=0;
     activeChunkGridPool.push(bucket);
@@ -813,10 +827,7 @@ function rebuildActiveChunkGrid(){
   for(let i=0;i<chunks.length;i++){
     const c=chunks[i],body=c.userData;
     body._activeGridIndex=i;
-    const minX=Math.floor((body.minX-0.04)/ACTIVE_CHUNK_GRID_CELL);
-    const maxX=Math.floor((body.maxX+0.04)/ACTIVE_CHUNK_GRID_CELL);
-    const minZ=Math.floor((body.minZ-0.04)/ACTIVE_CHUNK_GRID_CELL);
-    const maxZ=Math.floor((body.maxZ+0.04)/ACTIVE_CHUNK_GRID_CELL);
+    const {minX,maxX,minZ,maxZ}=activeGridSpans[i];
     const span=(maxX-minX+1)*(maxZ-minZ+1);
     if(span>64){
       activeChunkGridLarge.push(c);
@@ -835,6 +846,17 @@ function rebuildActiveChunkGrid(){
   let stamp=++activeChunkGridStamp;
   if(stamp>=2147483647){activeChunkGridStamp=1;stamp=1;}
   return stamp;
+}
+
+// A small, dispersed fleet usually has no possible pair. Use the same
+// conservative sphere test as the solver. As soon as any pair can touch,
+// keep the complete ordered grid pass and its contact corrections.
+function separatedActiveBodies(){
+  for(let i=1;i<chunks.length;i++){
+    const a=chunks[i].userData;
+    for(let j=0;j<i;j++)if(broadphaseHit(a,chunks[j].userData))return false;
+  }
+  return true;
 }
 
 function resolveActiveChunkPairs(refineOnly,captureContacts){
@@ -866,6 +888,10 @@ function resolveActiveChunkPairs(refineOnly,captureContacts){
   if(captureContacts){
     activeContactPairsA.length=0;
     activeContactPairsB.length=0;
+  }
+  if(chunks.length<=16&&separatedActiveBodies()){
+    activeChunkGridCandidates.length=0;
+    return gridStamp;
   }
   for(let i=0;i<chunks.length;i++){
     const a=chunks[i].userData;
@@ -1428,7 +1454,7 @@ function updateChunks(dt,deferVisuals=false){
     return;
   }
   debrisAccumulator+=Math.min(dt,DEBRIS_FIXED_STEP*DEBRIS_MAX_SUBSTEPS);
-  releaseFractureChunks(dt);
+  if(fractureQueue.length)releaseFractureChunks(dt);
   if(climbGraphDirty){
     if(climbGraphAddedMeshes.size||climbGraphRemovedMeshes.size)
       refreshClimbGraphIncremental();
