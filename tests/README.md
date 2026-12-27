@@ -112,6 +112,12 @@ demolition charges, rides one on a moving crate and checks the firing sequence.
 The full-world suite cuts a skyscraper's footing with charges and requires
 every upper tier to come down.
 
+`voxel-engine-impact.test.cjs` checks that a chipped column can buckle before
+a round penetrates it and that damage on both sides of a joint counts once.
+It measures linear and angular momentum across a moving beam fracture and
+compares blast response behind a solid wall, an off-centre hole and a wider
+opening. A sealed room isolates the pressure wave from the direct blast.
+
 Vehicle scenarios cover car, truck and Warthog acceleration, steering, braking,
 reverse, airborne gravity, swept impacts against thin solid walls, breaching a
 voxel wall, and safe entry/exit and respawn. Vehicles are legacy OBB bodies:

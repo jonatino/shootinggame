@@ -1107,13 +1107,16 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
      points that would otherwise skip a thin wall within one step). */
   const segmentHit={t:1,nx:0,ny:0,nz:0,body:null,index:-1};
   function staticSegmentHit(x0,y0,z0,x1,y1,z1){
-    segmentHit.t=Infinity;segmentHit.body=null;
-    const dx=x1-x0,dy=y1-y0,dz=z1-z0;
     const single=floor(x0/STATIC_GRID_CELL)===floor(x1/STATIC_GRID_CELL)&&
       floor(z0/STATIC_GRID_CELL)===floor(z1/STATIC_GRID_CELL);
     const list=single?staticBucketAt(x0,z0):staticBodiesOverlapping(min(x0,x1),min(y0,y1),min(z0,z1),
       max(x0,x1),max(y0,y1),max(z0,z1),segmentScratch);
+    return traceStaticSegment(list,x0,y0,z0,x1,y1,z1,false);
+  }
+  function traceStaticSegment(list,x0,y0,z0,x1,y1,z1,cover){
+    segmentHit.t=Infinity;segmentHit.body=null;
     if(!list)return false;
+    const dx=x1-x0,dy=y1-y0,dz=z1-z0;
     for(let k=0;k<list.length;k++){
       const st=list[k];
       if(!st.activeN||min(y0,y1)>st.solidTop||max(y0,y1)<st.minY||
@@ -1143,12 +1146,16 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       while(x>=0&&y>=0&&z>=0&&x<st.nx&&y<st.ny&&z<st.nz&&tEnter<=t1&&steps++<4096){
         const i=(y*st.nz+z)*st.nx+x;
         if(st.vox[i]){
-          if(lastAxis>=0&&tEnter<segmentHit.t){
+          // A ray touching a wall at either end has crossed no material.
+          // A charge embedded in a solid cell is blocked even without an entry face.
+          if(cover){
+            if(min(tx,ty,tz,t1)>tEnter+1e-7)return true;
+          }else if(lastAxis>=0&&tEnter<segmentHit.t){
             segmentHit.t=tEnter;segmentHit.body=st;segmentHit.index=i;
             segmentHit.nx=lastAxis===0?-stepX:0;segmentHit.ny=lastAxis===1?-stepY:0;
             segmentHit.nz=lastAxis===2?-stepZ:0;
           }
-          break;
+          if(!cover)break;
         }
         if(tx<=ty&&tx<=tz){tEnter=tx;x+=stepX;tx+=tdx;lastAxis=0;}
         else if(ty<=tz){tEnter=ty;y+=stepY;ty+=tdy;lastAxis=1;}
@@ -1286,7 +1293,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   function removeVoxel(b,i){
     const p=b.vox[i];if(!p)return false;
     const nx=b.nx,nz=b.nz,x=i%nx,z=((i/nx)|0)%nz,y=(i/b.layer)|0;
-    if(b.integrity)integrityRemove(b,i,x,y,z,p);
+    if(b.integrity)weakenIntegrity(b,i,x,y,z,255);
     b.vox[i]=0;b.activeN--;b.damaged=true;
     if(b.dmg)b.dmg[i]=0;
     if(b.tint)b.tint[i]=0;
@@ -1983,7 +1990,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     }
     registerDynamicBody(b,src.isStatic?src:src.st);
     if(dirty&&!b.removed)transferRenderChunks(src,b,dirty);
-    if(context&&context.center)applyBlastToBody(b,context);
+    if(context&&context.center&&!context.deferImpulse)applyBlastToBody(b,context);
     wakeBody(b);
     return b;
   }
@@ -2007,7 +2014,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   function detachVoxelSilently(b,i){
     const p=b.vox[i];if(!p)return;
     const nx=b.nx,nz=b.nz,x=i%nx,z=((i/nx)|0)%nz,y=(i/b.layer)|0;
-    if(b.integrity)integrityRemove(b,i,x,y,z,p);
+    if(b.integrity)weakenIntegrity(b,i,x,y,z,255);
     b.vox[i]=0;b.activeN--;b.damaged=true;
     if(b.tint)b.tint[i]=0;if(b.dmg)b.dmg[i]=0;
     markRenderAround(b,x,y,z);
@@ -2034,14 +2041,20 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
      therefore always stands, and only load redistributed by real damage can
      exceed a member's capacity. */
   const LATERAL_CAPACITY=0.32,TENSION_CAPACITY=0.16,DESIGN_SAFETY=2.6;
-  function pairBond(pa,pb,vs){
-    return Math.min(kindBond[palKind[pa]],kindBond[palKind[pb]])*vs*vs;
+  /* A shared face can carry only the area left on its weaker side.
+     Integrate from the current damage to "end" for both incremental
+     losses and a full count of the remaining capacity (end = 255). */
+  function pairBond(st,i,j,end=255){
+    const {vox,dmg,vs}=st;
+    const strength=min(kindBond[palKind[vox[i]]],kindBond[palKind[vox[j]]])*vs*vs;
+    if(!dmg)return strength;
+    return strength*max(0,end-max(dmg[i],dmg[j]))/255;
   }
   function initIntegrity(st){
     const B=INTEGRITY_BLOCK;
     const bnx=Math.ceil(st.nx/B),bny=Math.ceil(st.ny/B),bnz=Math.ceil(st.nz/B),nb=bnx*bny*bnz;
-    const I={bnx,bny,bnz,nb,mass:new Float32Array(nb),bondX:new Float32Array(nb),
-      bondY:new Float32Array(nb),bondZ:new Float32Array(nb),dist:new Float32Array(nb),
+    const I={bnx,bny,bnz,nb,mass:new Float32Array(nb),bondX:new Float64Array(nb),
+      bondY:new Float64Array(nb),bondZ:new Float64Array(nb),dist:new Float32Array(nb),
       load:new Float32Array(nb),order:new Int32Array(nb),ratio:0,timer:0,queued:false,
       cooldown:0,failures:0,total:0,designX:new Float32Array(nb),designY:new Float32Array(nb),
       designZ:new Float32Array(nb),designing:false,external:new Float32Array(bnx*bnz)};
@@ -2056,26 +2069,44 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       const i=(y*nz+z)*nx+x,p=vox[i];if(!p)continue;
       const bi=(((y/B)|0)*bnz+((z/B)|0))*bnx+((x/B)|0);
       I.mass[bi]+=kindDensity[palKind[p]]*vol;I.total+=kindDensity[palKind[p]]*vol;
-      if(x%B===B-1&&x+1<nx&&vox[i+1])I.bondX[bi]+=pairBond(p,vox[i+1],vs);
-      if(y%B===B-1&&y+1<ny&&vox[i+layer])I.bondY[bi]+=pairBond(p,vox[i+layer],vs);
-      if(z%B===B-1&&z+1<nz&&vox[i+nx])I.bondZ[bi]+=pairBond(p,vox[i+nx],vs);
+      if(x%B===B-1&&x+1<nx&&vox[i+1])I.bondX[bi]+=pairBond(st,i,i+1);
+      if(y%B===B-1&&y+1<ny&&vox[i+layer])I.bondY[bi]+=pairBond(st,i,i+layer);
+      if(z%B===B-1&&z+1<nz&&vox[i+nx])I.bondZ[bi]+=pairBond(st,i,i+nx);
     }
   }
-  function integrityRemove(st,i,x,y,z,p){
-    const I=st.integrity,B=INTEGRITY_BLOCK,vs=st.vs,vox=st.vox,nx=st.nx,nz=st.nz,layer=st.layer;
+  function reduceBond(st,i,j,end,bonds,slot){
+    const loss=pairBond(st,i,j,end);
+    const remaining=bonds[slot]-loss;
+    // Roundoff on the last cut must not leave a phantom load path.
+    bonds[slot]=remaining<1e-6?0:remaining;
+    return loss;
+  }
+  function weakenIntegrity(st,i,x,y,z,end){
+    const I=st.integrity,B=INTEGRITY_BLOCK,{vs,vox,nx,ny,nz,layer}=st;
     const bi=(((y/B)|0)*I.bnz+((z/B)|0))*I.bnx+((x/B)|0);
-    I.mass[bi]=max(0,I.mass[bi]-kindDensity[palKind[p]]*vs*vs*vs);
-    I.total=max(0,I.total-kindDensity[palKind[p]]*vs*vs*vs);
-    if(x%B===B-1&&x+1<st.nx&&vox[i+1])I.bondX[bi]=max(0,I.bondX[bi]-pairBond(p,vox[i+1],vs));
-    if(x%B===0&&x>0&&vox[i-1])I.bondX[bi-1]=max(0,I.bondX[bi-1]-pairBond(p,vox[i-1],vs));
-    if(y%B===B-1&&y+1<st.ny&&vox[i+layer])I.bondY[bi]=max(0,I.bondY[bi]-pairBond(p,vox[i+layer],vs));
-    if(y%B===0&&y>0&&vox[i-layer]){
-      const below=bi-I.bnx*I.bnz;I.bondY[below]=max(0,I.bondY[below]-pairBond(p,vox[i-layer],vs));
+    if(end===255){
+      const mass=kindDensity[palKind[vox[i]]]*vs*vs*vs;
+      I.mass[bi]=max(0,I.mass[bi]-mass);
+      I.total=max(0,I.total-mass);
     }
-    if(z%B===B-1&&z+1<nz&&vox[i+nx])I.bondZ[bi]=max(0,I.bondZ[bi]-pairBond(p,vox[i+nx],vs));
-    if(z%B===0&&z>0&&vox[i-nx]){
-      const back=bi-I.bnx;I.bondZ[back]=max(0,I.bondZ[back]-pairBond(p,vox[i-nx],vs));
+    let loss=0;
+    if(x%B===B-1&&x+1<nx&&vox[i+1])loss+=reduceBond(st,i,i+1,end,I.bondX,bi);
+    if(x%B===0&&x>0&&vox[i-1])loss+=reduceBond(st,i,i-1,end,I.bondX,bi-1);
+    if(y%B===B-1&&y+1<ny&&vox[i+layer])loss+=reduceBond(st,i,i+layer,end,I.bondY,bi);
+    if(y%B===0&&y>0&&vox[i-layer])loss+=reduceBond(st,i,i-layer,end,I.bondY,bi-I.bnx*I.bnz);
+    if(z%B===B-1&&z+1<nz&&vox[i+nx])loss+=reduceBond(st,i,i+nx,end,I.bondZ,bi);
+    if(z%B===0&&z>0&&vox[i-nx])loss+=reduceBond(st,i,i-nx,end,I.bondZ,bi-I.bnx);
+    return loss;
+  }
+  function recordDamage(b,i,next){
+    const end=min(254,floor(next));
+    if(end<=b.dmg[i])return;
+    const I=b.integrity;
+    if(I&&weakenIntegrity(b,i,i%b.nx,(i/b.layer)|0,((i/b.nx)|0)%b.nz,end)>0){
+      b.damaged=true;
+      if(!I.queued||I.timer>0.08)queueIntegrity(b,0.08);
     }
+    b.dmg[i]=end;
   }
   const integrityQueue=new Set();
   function queueIntegrity(st,delay){
@@ -2108,6 +2139,9 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       if(mass[bi]>0&&blockAnchored(st,I,bi)){dist[bi]=0;push(bi,0);}
     }
     /* Dijkstra with small integer costs: bearing 1, lateral 2, hanging 4. */
+    const relax=(j,bond,nd)=>{
+      if(bond>0&&mass[j]>0&&nd<dist[j]){dist[j]=nd;push(j,nd);}
+    };
     let reached=0;
     for(let d=0;d<integrityBuckets.length;d++){
       const bucket=integrityBuckets[d];if(!bucket)continue;
@@ -2115,17 +2149,12 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
         const b=bucket[n];if(dist[b]!==d)continue;
         order[reached++]=b;
         const bx=b%bnx,bz=((b/bnx)|0)%bnz,by=(b/layerB)|0;
-        const relax=(j,bond,cost)=>{
-          if(bond<=0||mass[j]<=0)return;
-          const nd=d+cost;
-          if(nd<dist[j]){dist[j]=nd;push(j,nd);}
-        };
-        if(by+1<bny)relax(b+layerB,bondY[b],1);
-        if(by>0)relax(b-layerB,bondY[b-layerB],4);
-        if(bx+1<bnx)relax(b+1,bondX[b],2);
-        if(bx>0)relax(b-1,bondX[b-1],2);
-        if(bz+1<bnz)relax(b+bnx,bondZ[b],2);
-        if(bz>0)relax(b-bnx,bondZ[b-bnx],2);
+        if(by+1<bny)relax(b+layerB,bondY[b],d+1);
+        if(by>0)relax(b-layerB,bondY[b-layerB],d+4);
+        if(bx+1<bnx)relax(b+1,bondX[b],d+2);
+        if(bx>0)relax(b-1,bondX[b-1],d+2);
+        if(bz+1<bnz)relax(b+bnx,bondZ[b],d+2);
+        if(bz>0)relax(b-bnx,bondZ[b-bnx],d+2);
       }
     }
     for(let k=0;k<reached;k++){const b=order[k];load[b]=mass[b]*GRAVITY;}
@@ -2135,27 +2164,28 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     applyDebrisLoads(st,I,load);
     let worst=0;
     const failures=[];
+    let wsum=0;
+    const cand=integrityCandidates;let cn=0;
+    const consider=(d,j,bond,pref,cap,axis,dir,slot)=>{
+      if(bond<=0||!(dist[j]<d))return;
+      const w=bond*pref;wsum+=w;
+      /* Design is a multiplier on the bond area that remains, so cutting
+         part of a member reduces its capacity in proportion. */
+      const design=axis===0?I.designX[slot]:axis===1?I.designY[slot]:I.designZ[slot];
+      cand[cn++]=j;cand[cn++]=w;cand[cn++]=bond*cap*st.bondScale*max(1,design);
+      cand[cn++]=axis;cand[cn++]=dir;cand[cn++]=slot;
+    };
     for(let k=reached-1;k>=0;k--){
       const b=order[k],d=dist[b];if(d===0)continue;
       const bx=b%bnx,bz=((b/bnx)|0)%bnz,by=(b/layerB)|0;
       /* Parents: neighbours strictly closer to an anchor. */
-      let wsum=0;
-      const cand=integrityCandidates;let cn=0;
-      const consider=(j,bond,pref,cap,axis,dir,slot)=>{
-        if(bond<=0||!(dist[j]<d))return;
-        const w=bond*pref;wsum+=w;
-        /* Design is a multiplier on the bond area that remains, so cutting
-           part of a member reduces its capacity in proportion. */
-        const design=axis===0?I.designX[slot]:axis===1?I.designY[slot]:I.designZ[slot];
-        cand[cn++]=j;cand[cn++]=w;cand[cn++]=bond*cap*st.bondScale*max(1,design);
-        cand[cn++]=axis;cand[cn++]=dir;cand[cn++]=slot;
-      };
-      if(by>0)consider(b-layerB,bondY[b-layerB],1,1,1,-1,b-layerB);
-      if(by+1<bny)consider(b+layerB,bondY[b],0.25,TENSION_CAPACITY,1,1,b);
-      if(bx>0)consider(b-1,bondX[b-1],0.55,LATERAL_CAPACITY,0,-1,b-1);
-      if(bx+1<bnx)consider(b+1,bondX[b],0.55,LATERAL_CAPACITY,0,1,b);
-      if(bz>0)consider(b-bnx,bondZ[b-bnx],0.55,LATERAL_CAPACITY,2,-1,b-bnx);
-      if(bz+1<bnz)consider(b+bnx,bondZ[b],0.55,LATERAL_CAPACITY,2,1,b);
+      cn=0;wsum=0;
+      if(by>0)consider(d,b-layerB,bondY[b-layerB],1,1,1,-1,b-layerB);
+      if(by+1<bny)consider(d,b+layerB,bondY[b],0.25,TENSION_CAPACITY,1,1,b);
+      if(bx>0)consider(d,b-1,bondX[b-1],0.55,LATERAL_CAPACITY,0,-1,b-1);
+      if(bx+1<bnx)consider(d,b+1,bondX[b],0.55,LATERAL_CAPACITY,0,1,b);
+      if(bz>0)consider(d,b-bnx,bondZ[b-bnx],0.55,LATERAL_CAPACITY,2,-1,b-bnx);
+      if(bz+1<bnz)consider(d,b+bnx,bondZ[b],0.55,LATERAL_CAPACITY,2,1,b);
       if(wsum<=0)continue;
       const L=load[b];
       for(let c=0;c<cn;c+=6){
@@ -2909,12 +2939,14 @@ void main(){
     if(x0>x1||y0>y1||z0>z1)return;
     const r2=r*r,vox=b.vox,nx=b.nx,nz=b.nz;
     for(let y=y0;y<=y1;y++){
-      const dy=(y+0.5)*vs-ly;
+      const dy=(y+0.5)*vs-ly,dy2=dy*dy;
       for(let z=z0;z<=z1;z++){
-        const dz=(z+0.5)*vs-lz;
+        const dz=(z+0.5)*vs-lz,dz2=dz*dz;
+        if(dy2+dz2>r2)continue;
+        const row=(y*nz+z)*nx;
         for(let x=x0;x<=x1;x++){
-          const i=(y*nz+z)*nx+x;if(!vox[i])continue;
-          const dx=(x+0.5)*vs-lx,d2=dx*dx+dy*dy+dz*dz;
+          const i=row+x;if(!vox[i])continue;
+          const dx=(x+0.5)*vs-lx,d2=dx*dx+dy2+dz2;
           if(d2<=r2)fn(i,sqrt(d2));
         }
       }
@@ -2927,30 +2959,53 @@ void main(){
     return f<=0?0:Math.pow(f,0.6);
   }
 
-  const blastImpulseScratch=new THREE.Vector3();
+  const blastCover=[];
+  // If a solid box spans the whole source-to-body envelope on two axes
+  // and separates them on the third, every surface ray must cross it.
+  // Even a single missing voxel requires the exact per-sample test.
+  function fullyShielded(b,c,cover){
+    const x0=min(c.x,b.minX),y0=min(c.y,b.minY),z0=min(c.z,b.minZ);
+    const x1=max(c.x,b.maxX),y1=max(c.y,b.maxY),z1=max(c.z,b.maxZ);
+    staticBodiesOverlapping(x0,y0,z0,x1,y1,z1,cover);
+    for(const st of cover){
+      if(st.activeN!==st.count)continue;
+      const spansX=x0>=st.minX&&x1<=st.maxX;
+      const spansY=y0>=st.minY&&y1<=st.maxY;
+      const spansZ=z0>=st.minZ&&z1<=st.maxZ;
+      if(spansY&&spansZ&&((c.x<=st.minX&&b.minX>=st.maxX)||(c.x>=st.maxX&&b.maxX<=st.minX)))return true;
+      if(spansX&&spansZ&&((c.y<=st.minY&&b.minY>=st.maxY)||(c.y>=st.maxY&&b.maxY<=st.minY)))return true;
+      if(spansX&&spansY&&((c.z<=st.minZ&&b.minZ>=st.maxZ)||(c.z>=st.maxZ&&b.maxZ<=st.minZ)))return true;
+    }
+    return false;
+  }
   let blastStamp=0;
   /* Pressure impulse at a body's surface points: light pieces fly, heavy
      sections lurch and spin about their exposed side. */
   function applyBlastToBody(b,ctx){
     if(b.isStatic||b.removed||!ctx||!ctx.impulse||b.blastStamp===ctx.stamp)return;
+    const c=ctx.center,reach=ctx.radius*2.4;
+    if(c.x+reach<b.minX||c.x-reach>b.maxX||c.y+reach<b.minY||c.y-reach>b.maxY||
+       c.z+reach<b.minZ||c.z-reach>b.maxZ)return;
     b.blastStamp=ctx.stamp;
+    if(fullyShielded(b,c,blastCover))return;
     if(b.pointsDirty)buildBodyPoints(b);
     const pts=b.points,n=b.pointCount;
     if(!n)return;
-    const reach=ctx.radius*2.4,stride=max(1,floor(n/48));
+    const stride=max(1,floor(n/48));
     const area=b.vs*b.vs*(n/max(1,Math.ceil(n/stride)))*0.5;
     let applied=false;
     for(let k=0;k<n;k+=stride){
       const R=b.R,x=pts[k*3],y=pts[k*3+1],z=pts[k*3+2];
       const wx=b.pos.x+R[0]*x+R[1]*y+R[2]*z,wy=b.pos.y+R[3]*x+R[4]*y+R[5]*z,wz=b.pos.z+R[6]*x+R[7]*y+R[8]*z;
-      let dx=wx-ctx.center.x,dy=wy-ctx.center.y,dz=wz-ctx.center.z;
-      const d=sqrt(dx*dx+dy*dy+dz*dz);
-      if(d>=reach)continue;
+      let dx=wx-c.x,dy=wy-c.y,dz=wz-c.z;
+      const d2=dx*dx+dy*dy+dz*dz;
+      if(d2>=reach*reach)continue;
+      if(blastCover.length&&traceStaticSegment(blastCover,c.x,c.y,c.z,wx,wy,wz,true))continue;
+      const d=sqrt(d2);
       const falloff=1-d/reach;
       const j=ctx.impulse*2600*area*falloff*falloff;
       if(d>1e-4){dx/=d;dy/=d;dz/=d;}else{dx=0;dy=1;dz=0;}
-      blastImpulseScratch.set(dx*j,(dy+0.25)*j,dz*j);
-      applyImpulseAt(b,wx,wy,wz,blastImpulseScratch.x,blastImpulseScratch.y,blastImpulseScratch.z);
+      applyImpulseAt(b,wx,wy,wz,dx*j,(dy+0.25)*j,dz*j);
       applied=true;
     }
     if(applied){
@@ -2985,7 +3040,9 @@ void main(){
      Carving. A sphere removes every voxel whose material reach covers its
      distance; edges are jittered per voxel so holes are ragged. Hard voxels
      just outside the reach take accumulated damage; explosions scorch. */
+  const cutRadius=new Float64Array(kindHardness.length);
   function carveSphere(center,radius,o,deferEdits=false){
+    cutRadius.fill(-1);
     o=o||{};
     const power=o.power===undefined?1:o.power;
     const ctx={center:center.clone?center.clone():new THREE.Vector3(center.x,center.y,center.z),
@@ -3003,7 +3060,8 @@ void main(){
       forVoxelsInSphere(b,center,reachMax,(i,d)=>{
         const p=b.vox[i],kind=palKind[p];
         const jitter=o.noise===0?1:0.78+0.44*hash01(i*31+bodyId*977);
-        const rk=radius*materialReach(kind,power)*jitter;
+        if(cutRadius[kind]<0)cutRadius[kind]=radius*materialReach(kind,power);
+        const rk=cutRadius[kind]*jitter;
         if(d<=rk){victims.push(i,d);return;}
         if(d<=radius*jitter&&kindHardness[kind]>0){
           /* Damage accumulates on resisting voxels inside the nominal radius. */
@@ -3011,7 +3069,7 @@ void main(){
           const gain=255*chip*Math.pow(power/kindHardness[kind],2)*(1-d/(radius*jitter));
           const next=b.dmg[i]+gain;
           if(next>=255){victims.push(i,d);return;}
-          b.dmg[i]=next;
+          recordDamage(b,i,next);
           if(next>120)setVoxelTint(b,i,Math.min(150,(next-100)|0));
         }
         if(scorch&&d<=radius*1.45)setVoxelTint(b,i,Math.min(235,
@@ -3046,7 +3104,10 @@ void main(){
   /* A projectile bore: voxels along the ray within the radius are removed in
      order of depth while the round can beat their hardness; the first voxel
      it cannot remove stops it and takes chip damage. */
-  const boreCandidates=[];
+  // Keep the sorted list separate so the next shot can reuse the records
+  // in lattice order, even when it visits fewer cells.
+  const boreCandidates=[],borePool=[];
+  function boreOrder(a,c){return a.t-c.t||a.radial-c.radial;}
   function boreBody(b,point,dir,o){
     if(!b||b.removed||!b.activeN)return 0;
     const power=o.power===undefined?0.3:o.power;
@@ -3081,11 +3142,14 @@ void main(){
       if(t<-vs*0.5||t>total+vs*0.5)continue;
       const tt=Math.max(0,Math.min(total,t));
       const px=cx-ldx*tt,py=cy-ldy*tt,pz=cz-ldz*tt;
-      const radial=Math.sqrt(px*px+py*py+pz*pz);
+      const radial=sqrt(px*px+py*py+pz*pz);
       if(radial>rr)continue;
-      boreCandidates.push({i,t,radial});
+      const k=boreCandidates.length;
+      const hit=borePool[k]||(borePool[k]={i:0,t:0,radial:0});
+      hit.i=i;hit.t=t;hit.radial=radial;
+      boreCandidates.push(hit);
     }
-    boreCandidates.sort((a,c)=>a.t-c.t||a.radial-c.radial);
+    boreCandidates.sort(boreOrder);
     /* A round that reaches an explosive prop ruptures it even if it cannot
        remove its metal shell. */
     if(boreCandidates.length&&b.explosive&&!b.explosive.triggered)armExplosive(b,0.12+rand()*0.3);
@@ -3106,7 +3170,7 @@ void main(){
       const next=b.dmg[c.i]+gain;
       if(next>=255&&removed+victims.length<maxVoxels){victims.push(c.i);energy-=h*0.4;}
       else{
-        b.dmg[c.i]=Math.min(254,next);
+        recordDamage(b,c.i,next);
         if(next>140)setVoxelTint(b,c.i,Math.min(120,(next-130)|0));
       }
       /* It blocks the round if the bore axis passes through its cube. */
@@ -3162,19 +3226,14 @@ void main(){
     const removed=carveSphere(center,radius,{power,impulse:0,scorch:o.scorch!==false,
       debrisBudget:o.debrisBudget===undefined?240:o.debrisBudget,debrisSpeed:o.debrisSpeed||(7+radius*3.5),
       chip:0.75,dust:o.dust===undefined?10:o.dust});
-    const ctx={center,radius,power,impulse,stamp:++blastStamp,debrisSpeed:8+radius*3};
+    // Finish opening vents and tearing the rim before testing line of sight.
+    const ctx={center,radius,power,impulse,stamp:++blastStamp,debrisSpeed:8+radius*3,deferImpulse:true};
     let blown=0;
     if(o.pressure!==false){
       blown=pressureWave(center,radius,power,ctx);
       ripFragments(center,radius,power,ctx);
     }
-    for(const b of dynamicBodies.slice()){
-      if(b.removed)continue;
-      const r=radius*2.4;
-      if(center.x+r<b.minX||center.x-r>b.maxX||center.y+r<b.minY||center.y-r>b.maxY||
-         center.z+r<b.minZ||center.z-r>b.maxZ)continue;
-      applyBlastToBody(b,ctx);
-    }
+    if(impulse)for(const b of dynamicBodies)applyBlastToBody(b,ctx);
     kickDebris(center,radius*2.2,impulse*(6+radius*2));
     if(o.fire!==0){
       const chance=o.fire===undefined?0.35:o.fire;
@@ -3184,6 +3243,7 @@ void main(){
     return removed+blown;
   }
   function kickDebris(center,reach,speed){
+    if(!speed)return;
     for(let k=0;k<debrisCount;k++){
       if(!dstate[k])continue;
       const dx=dpx[k]-center.x,dy=dpy[k]-center.y,dz=dpz[k]-center.z;
@@ -3341,12 +3401,12 @@ void main(){
     }
     destroyedPending+=blown;
     /* Loose bodies in the flooded air are thrown by the same pressure. */
-    if(confined>2000)for(const b of dynamicBodies){
+    if(ctx.impulse&&confined>2000)for(const b of dynamicBodies){
       if(b.removed||b.maxX<st.minX||b.minX>st.maxX||b.maxZ<st.minZ||b.minZ>st.maxZ)continue;
       const gx=floor((b.pos.x-st.origin.x)/vs),gy=floor((b.pos.y-st.origin.y)/vs),gz=floor((b.pos.z-st.origin.z)/vs);
       if(gx<0||gy<0||gz<0||gx>=nx||gy>=ny||gz>=nz||mark[(gy*nz+gz)*nx+gx]!==epoch)continue;
       tmpA.subVectors(b.pos,center);const d=max(0.5,tmpA.length());tmpA.multiplyScalar(1/d);
-      const j=min(confined,2e5)*0.004*Math.cbrt(b.mass);
+      const j=ctx.impulse*min(confined,2e5)*0.004*Math.cbrt(b.mass);
       applyImpulseAt(b,b.pos.x,b.pos.y,b.pos.z,tmpA.x*j,(tmpA.y+0.3)*j,tmpA.z*j);
       clampBodySpeed(b,30,15);wakeBody(b);
     }
@@ -3369,18 +3429,19 @@ void main(){
       });
       if(rim.length<24)return;
       const pieces=Math.min(6-ripped,1+Math.floor(rim.length/60));
-      const taken=new Set();
+      // The rim contains unique indices. Mark consumed slots in place so
+      // successive seeds keep their original distribution without a Set.
       const vs=b.vs;
       for(let p=0;p<pieces;p++){
         const seed=rim[Math.floor(rand()*rim.length)];
-        if(taken.has(seed))continue;
+        if(seed<0)continue;
         const sx=seed%b.nx,sz=((seed/b.nx)|0)%b.nz,sy=(seed/b.layer)|0;
         const reach=Math.max(1,Math.round((0.28+rand()*0.3)/vs));
         const cells=[];
-        for(const i of rim){
-          if(taken.has(i))continue;
+        for(let k=0;k<rim.length;k++){
+          const i=rim[k];if(i<0)continue;
           const x=i%b.nx,z=((i/b.nx)|0)%b.nz,y=(i/b.layer)|0;
-          if(Math.abs(x-sx)<=reach&&Math.abs(y-sy)<=reach&&Math.abs(z-sz)<=reach){cells.push(i);taken.add(i);}
+          if(Math.abs(x-sx)<=reach&&Math.abs(y-sy)<=reach&&Math.abs(z-sz)<=reach){cells.push(i);rim[k]=-1;}
         }
         if(cells.length<4)continue;
         const piece=releaseIsland(b,cells,ctx);
@@ -3487,6 +3548,30 @@ void main(){
     return groups.sort((a,c)=>c.length-a.length);
   }
 
+  /* Separate at most seven groups with internal impulse pairs. The
+     shared application point is biased toward the strike, so off-centre
+     hits impart spin without creating net linear or angular momentum.
+     Mass weighting bounds each change in speed by sep. Limit the lever
+     arm to 0.3 voxel even for a splinter at the far end of a long beam. */
+  function separateFragments(parts,px,py,pz,mass,sep){
+    for(let i=1;i<parts.length;i++){
+      const a=parts[i];if(a.removed)continue;
+      for(let j=0;j<i;j++){
+        const b=parts[j];if(b.removed)continue;
+        const dx=a.pos.x-b.pos.x,dy=a.pos.y-b.pos.y,dz=a.pos.z-b.pos.z;
+        const d=sqrt(dx*dx+dy*dy+dz*dz);
+        if(d<1e-8)continue;
+        const scale=sep*a.mass*b.mass/(mass*d);
+        const mx=b.pos.x+dx*0.5,my=b.pos.y+dy*0.5,mz=b.pos.z+dz*0.5;
+        const rx=px-mx,ry=py-my,rz=pz-mz;
+        const t=min(0.25,0.3*a.vs/max(1e-8,sqrt(rx*rx+ry*ry+rz*rz)));
+        const x=mx+t*rx,y=my+t*ry,z=mz+t*rz;
+        applyImpulseAt(a,x,y,z,dx*scale,dy*scale,dz*scale);
+        applyImpulseAt(b,x,y,z,-dx*scale,-dy*scale,-dz*scale);
+      }
+    }
+  }
+  const fracturePoint=new THREE.Vector3();
   /* Brittle fracture: a masonry section that hits hard cracks into several
      rigid pieces along jittered Voronoi cells seeded around the impact. */
   function fractureBody(b,point,energy){
@@ -3500,7 +3585,8 @@ void main(){
     bodyLocalPoint(b,point.x,point.y,point.z,tmpD);
     const first=b.occupied[0];
     const groups=fractureGroups(b,tmpD,pieces);
-    const sep=min(3,0.6+sqrt(energy/max(1,b.mass))*0.25);
+    fracturePoint.copy(point);
+    const mass=b.mass,sep=min(3,sqrt(energy/mass)*0.35);
     const parts=[];
     for(let k=1;k<groups.length;k++){
       if(groups[k].length<1)continue;
@@ -3511,16 +3597,13 @@ void main(){
     if(b.removed)return true;
     prepareDynamicAfterEdit(b);
     parts.push(b);
+    separateFragments(parts,fracturePoint.x,fracturePoint.y,fracturePoint.z,mass,sep);
     for(const piece of parts){
       if(piece.removed)continue;
-      tmpA.subVectors(piece.pos,point);tmpA.y=abs(tmpA.y)*0.5;
-      const l=tmpA.length()||1;
-      piece.vel.addScaledVector(tmpA,sep/l);
-      piece.angVel.x+=(rand()-0.5)*sep;piece.angVel.z+=(rand()-0.5)*sep;
       piece.fractureCooldown=0.6;
       splitComponents(piece,null);
     }
-    emitCollapseDust(point,Math.cbrt(energy/1000),dustColorFor(b,first));
+    emitCollapseDust(fracturePoint,Math.cbrt(energy/1000),dustColorFor(b,first));
     return true;
   }
 
@@ -3762,7 +3845,7 @@ void main(){
   function blastChunks(epicenter,force){
     const ctx={center:epicenter,radius:Math.min(3.4,1.7+Math.max(0,force||0)*0.09),
       impulse:Math.min(1.4,0.4+Math.max(0,force||0)*0.07),stamp:++blastStamp};
-    for(const b of dynamicBodies.slice())applyBlastToBody(b,ctx);
+    for(const b of dynamicBodies)applyBlastToBody(b,ctx);
   }
   function blastDebris(epicenter,force){
     kickDebris(epicenter,3.5,6+Math.max(0,force||0)*0.6);
@@ -4142,7 +4225,7 @@ void main(){
         if(!st.vox[i])continue;
         if(st.anchorBase&&i<st.layer)continue;
         const cap=kindBond[palKind[st.vox[i]]]*st.vs*st.vs*CRUSH_FACTOR*st.bondScale;
-        if(share<cap)continue;
+        if(share<cap*(st.dmg?1-st.dmg[i]/255:1))continue;
         voxelWorldCenter(st,i,tmpA);
         if(rand()<0.5){tmpB.set((rand()-0.5)*3,rand()*1.5,(rand()-0.5)*3);spawnVoxelDebris(st,i,tmpA,tmpB,1,1);}
         if(rand()<0.2)emitDust(tmpA.x,tmpA.y,tmpA.z,1+rand(),dustColorFor(st,i),0.5);
