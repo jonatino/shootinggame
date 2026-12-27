@@ -30,7 +30,21 @@ test('batched voxel surfaces and actor pivots match individual color and shadow 
       // Give the isolated scene its own lighting uniforms.
       for(const m of actor.voxelMeshes)m.material=material;
       actor.group.position.set(3.6,0,0);world.add(actor.group);
+      // One colored parent also drives a transparent child. Only the
+      // parent draw should disappear while its layer is masked.
+      const rig=new THREE.Group(),parts=[];
+      rig.position.set(-3.65,0.4,0);world.add(rig);
+      for(const color of [0xaa3311,0x44aa88,0x335599,0xeeee33]){
+        const m=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.5,0.5),
+          new THREE.MeshLambertMaterial({color}));
+        m.castShadow=true;m.receiveShadow=true;m.position.y=parts.length*0.6;
+        parts.push(m);rig.add(m);
+      }
+      const lens=new THREE.Mesh(new THREE.BoxGeometry(0.35,0.35,0.15),
+        new THREE.MeshPhongMaterial({transparent:true,opacity:0.5}));
+      lens.position.z=0.35;parts[0].add(lens);
       const originals=new Set(world.children);
+      draws.addRig(rig);
       draws.addActors([actor]);
       const w=480,h=270,target=new THREE.WebGLRenderTarget(w,h);
       renderer.setRenderTarget(target);
@@ -45,7 +59,10 @@ test('batched voxel surfaces and actor pivots match individual color and shadow 
         const hidden=[];
         for(const b of blocks)for(const m of b.inner.children)draws.consider(m,true);
         draws.submit(view,light,renderer.shadowMap.enabled,hidden,frustum);
+        if(parts[0].layers.mask!==0||!lens.visible)throw Error('lost the pivot or its child');
         const packed=capture(actual);
+        draws.restore();
+        if(parts[0].layers.mask!==1)throw Error('render layer not restored');
         for(const m of hidden)m.visible=true;
         for(const m of world.children)if(!originals.has(m))m.visible=false;
         const plain=capture(reference);
@@ -57,6 +74,8 @@ test('batched voxel surfaces and actor pivots match individual color and shadow 
       blocks[0].mesh.rotation.y=0.4;blocks[0].mesh.updateMatrix();
       blocks[1].inner.children[0].visible=false;
       actor.parts.rightArm.rotation.z=1.3;
+      rig.rotation.y=0.6;parts[2].visible=false;
+      parts[3].material=new THREE.MeshLambertMaterial({transparent:true,opacity:0.4});
       engine.carveSphere(blocks[2].origin.clone().add(new THREE.Vector3(0.375,0.875,0.875)),
         0.16,{power:1.2,only:blocks[2],noise:0});
       engine.syncVisuals();

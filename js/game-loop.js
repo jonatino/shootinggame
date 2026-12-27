@@ -190,7 +190,12 @@ function casterInView(center,radius,planes,direction,range){
 // Three normally walks the entire graph before onBeforeRender. Prepare
 // visibility first, then update visible branches once, before either pass.
 const voxelDraws=createVoxelDraws(renderer,scene);
-if(voxelDraws)voxelDraws.addActors([...enemies,...dummies]);
+if(voxelDraws){
+  voxelDraws.addActors([...enemies,...dummies]);
+  voxelDraws.addRig(guy);
+  for(const v of vehicles)if(!v.spec.military)voxelDraws.addRig(v.mesh);
+}
+const voxelRoots=[];
 scene.autoUpdate=false;
 scene.onBeforeRender=(renderer,world,view)=>{
   renderFrustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(view.projectionMatrix,view.matrixWorldInverse));
@@ -208,11 +213,25 @@ scene.onBeforeRender=(renderer,world,view)=>{
   if(voxelPhysics.prepareDraws)voxelPhysics.prepareDraws();
   for(const root of world.children){
     if(!root.visible)continue;
-    root.updateMatrixWorld();
     const body=root.userData.voxelBody;
-    if(!body)continue;
+    if(!body){
+      const vehicle=root.userData.vehicleState;
+      const nodes=vehicle&&vehicle.equipment&&vehicle.equipment.drawNodes;
+      if(nodes){
+        root.updateWorldMatrix(false,false);
+        for(const node of nodes)node.updateWorldMatrix(false,false);
+      }else root.updateMatrixWorld();
+      continue;
+    }
+    // Every chunk has an identity local transform. Its parent contains
+    // the lattice scale and origin shared by all surfaces on the body.
+    if(!body.isStatic)root.updateWorldMatrix(false,false);
+    body.inner.updateWorldMatrix(false,false);
+    voxelRoots.push(root);
     for(const mesh of body.inner.children){
-      if(!mesh.visible||!mesh.castShadow)continue;
+      if(!mesh.visible)continue;
+      mesh.matrixWorld.copy(body.inner.matrixWorld);
+      if(!mesh.castShadow)continue;
       casterSphere.copy(mesh.geometry.boundingSphere).applyMatrix4(mesh.matrixWorld);
       // Include a two-texel PCF footprint on the directional shadow map.
       if(casterInView(casterSphere.center,casterSphere.radius+padding,renderFrustum.planes,sunlight,range)){
@@ -223,8 +242,18 @@ scene.onBeforeRender=(renderer,world,view)=>{
     }
   }
   if(voxelDraws)voxelDraws.submit(view,sun,range>0,hiddenForRender,renderFrustum);
+  // Skip the invisible ray proxy, group and all original surfaces when
+  // every draw went into a batch or was outside both passes.
+  for(const root of voxelRoots){
+    const surfaces=root.userData.voxelBody.inner.children;
+    let i=0;
+    while(i<surfaces.length&&!surfaces[i].visible)i++;
+    if(i===surfaces.length){root.visible=false;hiddenForRender.push(root);}
+  }
+  voxelRoots.length=0;
 };
 scene.onAfterRender=()=>{
+  if(voxelDraws)voxelDraws.restore();
   for(const mesh of hiddenForRender)mesh.visible=true;
   hiddenForRender.length=0;
 };

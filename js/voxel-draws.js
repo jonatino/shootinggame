@@ -6,7 +6,7 @@ function createVoxelDraws(renderer,scene){
   if(!renderer.capabilities||!renderer.capabilities.isWebGL2||
      renderer.capabilities.maxVertexUniforms<256)return null;
 
-  const size=16,groups=[],candidates=[],records=new WeakMap();
+  const size=16,groups=[],candidates=[],records=new WeakMap(),masked=[];
   let frame=1;
   const mv=new THREE.Matrix4(),normal=new THREE.Matrix3(),sphere=new THREE.Sphere();
 
@@ -38,9 +38,9 @@ uniform mat3 surfaceNormal[${size}];
         .replace('#include <project_vertex>',
           THREE.ShaderChunk.project_vertex.replace('modelViewMatrix','surfaceView[slot]'));
     };
-    material.customProgramCacheKey=()=>base?'surface-'+base.type+'-v1':'surface-depth-v1';
+    material.customProgramCacheKey=()=>base?'surface-'+base.type+'-'+base.customProgramCacheKey():'surface-depth-v1';
   }
-  function pack(parts){
+  function pack(parts,rig=false){
     let vertices=0,indices=0;
     for(const p of parts){
       vertices+=p.geometry.attributes.position.count;
@@ -48,6 +48,18 @@ uniform mat3 surfaceNormal[${size}];
     }
     const g=new THREE.BufferGeometry();
     for(const name of ['position','normal','color']){
+      if(rig&&name==='color'){
+        const colors=new Float32Array(vertices*3);
+        let offset=0;
+        for(const p of parts){
+          const {r,g,b}=p.material.color;
+          for(let i=0;i<p.geometry.attributes.position.count;i++){
+            colors[offset++]=r;colors[offset++]=g;colors[offset++]=b;
+          }
+        }
+        g.setAttribute(name,new THREE.BufferAttribute(colors,3));
+        continue;
+      }
       const source=parts[0].geometry.attributes[name];
       const data=new source.array.constructor(vertices*3);
       let k=0;
@@ -69,7 +81,29 @@ uniform mat3 surfaceNormal[${size}];
     }
     g.setIndex(new THREE.BufferAttribute(index,1));
     g.setAttribute('surface',new THREE.BufferAttribute(slot,1));
-    addGroup(new THREE.Mesh(g,parts[0].mesh.material.clone()),parts,false);
+    const material=parts[0].mesh.material.clone();
+    if(rig){material.vertexColors=true;material.color.setHex(0xffffff);}
+    addGroup(new THREE.Mesh(g,material),parts,rig);
+  }
+  // The character and civilian vehicles use rigid parts with solid colors.
+  // Draw matching material settings together, retaining independent poses,
+  // weapon visibility, camera fades and shadow reception.
+  function addRig(root){
+    const sets=new Map();
+    root.traverse(mesh=>{
+      const m=mesh.material,g=mesh.geometry;
+      if(!mesh.isMesh||!mesh.castShadow||mesh.isInstancedMesh||!g.index||
+         !m.visible||m.transparent||m.map||m.vertexColors||m.side!==THREE.FrontSide||
+         !(m.isMeshLambertMaterial||m.isMeshPhongMaterial))return;
+      if(!g.boundingSphere)g.computeBoundingSphere();
+      const key=[m.type,mesh.receiveShadow,m.shininess,m.specular&&m.specular.getHex()].join('/');
+      let parts=sets.get(key);
+      if(!parts){parts=[];sets.set(key,parts);}
+      parts.push({mesh,geometry:g,material:m});
+    });
+    for(const parts of sets.values()){
+      while(parts.length>=3)pack(parts.splice(0,size),true);
+    }
   }
   // Actor limbs already have immutable instance transforms and colors.
   // Copy these once. Only the pivot matrices change when walking or
@@ -153,7 +187,7 @@ uniform mat3 surfaceNormal[${size}];
         if(!p)continue;
         const m=p.mesh;
         if(actors){
-          if(m.material!==base||!attached(m)){
+          if(m.material!==(p.material||base)||!m.material.visible||!attached(m)){
             color.view[o+15]=shadow.view[o+15]=0;
             continue;
           }
@@ -167,8 +201,8 @@ uniform mat3 surfaceNormal[${size}];
         remaining++;
         const world=m.matrixWorld;
         if(actors||shadows)sphere.copy(m.geometry.boundingSphere).applyMatrix4(world);
-        if(actors)p.inView=frustum.intersectsSphere(sphere);
-        const inShadow=shadows&&shadowFrustum.intersectsSphere(sphere);
+        if(actors)p.inView=!m.frustumCulled||frustum.intersectsSphere(sphere);
+        const inShadow=shadows&&(!m.frustumCulled||shadowFrustum.intersectsSphere(sphere));
         if(!actors&&(p.inView||inShadow)){
           first=Math.min(first,p.start);end=Math.max(end,p.end);
         }
@@ -182,7 +216,11 @@ uniform mat3 surfaceNormal[${size}];
           casts=true;
           mv.multiplyMatrices(sun.shadow.camera.matrixWorldInverse,world).toArray(shadow.view,o);
         }else shadow.view[o+15]=0;
-        m.visible=false;hidden.push(m);
+        // An animated mesh can itself be a pivot. Mask only its own
+        // draw in both passes so its descendants can still be rendered.
+        if(m.children.length){
+          p.mask=m.layers.mask;m.layers.mask=0;masked.push(p);
+        }else{m.visible=false;hidden.push(m);}
       }
       groups[i].remaining=remaining;
       mesh.castShadow=casts;mesh.visible=visible||casts;
@@ -190,5 +228,9 @@ uniform mat3 surfaceNormal[${size}];
     }
     frame++;
   }
-  return {consider,submit,addActors};
+  function restore(){
+    for(const p of masked)p.mesh.layers.mask=p.mask;
+    masked.length=0;
+  }
+  return {consider,submit,restore,addActors,addRig};
 }

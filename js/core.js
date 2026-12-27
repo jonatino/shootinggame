@@ -228,7 +228,7 @@ function addOccluder(mesh){
   if(dynamic&&cameraDynamicOccluders.indexOf(mesh)<0){
     // A previously static fragment may still have a cell in the grid.
     if(known)cameraOccluderGridDirty=true;
-    cameraDynamicOccluders.push(mesh);
+    cameraDynamicOccluders.push(mesh);voxelRayRevision=-1;
   }
   return mesh;
 }
@@ -240,7 +240,7 @@ function removeOccluder(mesh){
     occluders.splice(oi,1);
     if(di<0)cameraOccluderGridDirty=true;
   }
-  if(di>=0)cameraDynamicOccluders.splice(di,1);
+  if(di>=0){cameraDynamicOccluders.splice(di,1);voxelRayRevision=-1;}
 }
 function rebuildCameraOccluderGrid(){
   cameraOccluderGrid.clear();
@@ -272,6 +272,36 @@ function rebuildCameraOccluderGrid(){
     }
   }
   cameraOccluderGridDirty=false;
+}
+// Nearby fragments usually enter the list together. Cache bounds of
+// consecutive voxel bodies once per physics pose. A miss skips the run
+// while a hit still visits each body in its original raycast order.
+// Vehicles and legacy fragments have independent clocks and stay live.
+let voxelRayRevision=-1;
+const voxelRayRuns=[];
+function refreshVoxelRayRuns(){
+  const list=cameraDynamicOccluders;
+  let start=0,n=0;
+  while(start<list.length){
+    const run=voxelRayRuns[n]||(voxelRayRuns[n]={});
+    const voxel=!!list[start].userData.voxelBody;
+    let x0=Infinity,y0=Infinity,z0=Infinity,x1=-Infinity,y1=-Infinity,z1=-Infinity;
+    const end=Math.min(list.length,start+16);
+    do{
+      const b=list[start].userData.voxelBody;
+      if(!!b!==voxel)break;
+      if(b){
+        x0=Math.min(x0,b.minX);x1=Math.max(x1,b.maxX);
+        y0=Math.min(y0,b.minY);y1=Math.max(y1,b.maxY);
+        z0=Math.min(z0,b.minZ);z1=Math.max(z1,b.maxZ);
+      }
+      start++;
+    }while(start<end);
+    run.end=start;run.voxel=voxel;
+    run.x0=x0;run.x1=x1;run.y0=y0;run.y1=y1;run.z0=z0;run.z1=z1;
+    n++;
+  }
+  voxelRayRuns.length=n;voxelRayRevision=voxelPhysics.boundsRevision;
 }
 function getCameraOccluderCandidates(origin,dir,far){
   if(cameraOccluderGridDirty)rebuildCameraOccluderGrid();
@@ -320,7 +350,20 @@ function getCameraOccluderCandidates(origin,dir,far){
   /* Active and settled chunks move or rotate, so their broadphase entries are
      numeric bounds refreshed by the rigid solver. Query their XZ overlap here
      rather than rebuilding the static mesh hash on every physics step. */
-  for(const mesh of cameraDynamicOccluders){
+  // Saved engines used for comparisons may not expose a revision.
+  if(voxelRayRevision==null||voxelRayRevision!==voxelPhysics.boundsRevision)refreshVoxelRayRuns();
+  let end=0,index=0;
+  for(let i=0;i<cameraDynamicOccluders.length;i++){
+    if(i===end){
+      const run=voxelRayRuns[index++];
+      end=run.end;
+      if(run.voxel&&(run.x1<cameraRayMin.x||run.x0>cameraRayMax.x||
+          run.z1<cameraRayMin.z||run.z0>cameraRayMax.z||
+          run.y1<cameraRayMin.y||run.y0>cameraRayMax.y)){
+        i=end-1;continue;
+      }
+    }
+    const mesh=cameraDynamicOccluders[i];
     const ud=mesh&&mesh.userData;
     if(!ud)continue;
     let minx,maxx,minz,maxz;

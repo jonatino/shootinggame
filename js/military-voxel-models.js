@@ -193,5 +193,18 @@ function buildMilitaryVoxelModel(type,root,equipment,wheels){
     const c=militaryVoxelCanvas(wheel.tire,.065),r=VEHICLE_TYPES[type].wheel;
     c.cylinder(0,0,0,r,.34,1,rubber);c.cylinder(0,0,0,r*.56,.38,1,edge);count+=c.finish();
   }
+  // The hull and original fixtures still drive collision and animation.
+  // Only transforms on paths to a rendered surface need per-frame updates.
+  const paths=new Set();
+  root.traverse(node=>{
+    if(!node.userData.militaryVoxels)return;
+    for(let p=node;p!==root;p=p.parent)paths.add(p);
+  });
+  equipment.drawNodes=[];
+  root.traverse(node=>{
+    if(node===root)return;
+    if(paths.has(node))equipment.drawNodes.push(node);
+    else if(node.isMesh&&!node.material.visible)node.visible=false;
+  });
   equipment.voxelCount=count;equipment.voxelResolution=0.1;
 }

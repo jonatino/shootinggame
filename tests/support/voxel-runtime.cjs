@@ -19,6 +19,12 @@ function createVoxelRuntime({seed,allowSleep=true}={}){
   if(!source.includes(api))throw new Error('Engine API anchor moved; update the test probe.');
   source=source.replace(api,api+`,
     __probe:{
+      majorityRemainder:b=>{
+        reserveFlood(b.activeN);
+        const left=findMajority(b);
+        if(left<0)return null;
+        return {left,cells:Array.from(b.occupied).filter(i=>b.vox[i]&&outsideMajority(b,i))};
+      },
       stageContacts,contactsCurrent,
       contacts:()=>contacts.slice(0,contactCount).map(c=>({a:c.a.id,b:c.b?c.b.id:0,
         n:[c.nx,c.ny,c.nz],depth:c.depth,jn:c.jn})),

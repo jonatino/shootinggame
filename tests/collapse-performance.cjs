@@ -5,6 +5,7 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const assert=require('node:assert/strict');
+const {startRenderTrace}=require('./support/render-trace.cjs');
 const {openGamePage,fixedReplayLoop}=require('./support/browser-runtime.cjs');
 
 (async()=>{
@@ -46,13 +47,14 @@ const {openGamePage,fixedReplayLoop}=require('./support/browser-runtime.cjs');
           st.origin.z+(z+0.5)*st.sz));
       }
       window.__collapsePerf={tick:0,footings,frames:[],structures:voxelPhysics.stats().voxels,
+        draw(){renderer.render(scene,camera);},
         step(dt=1/60){
           const start=performance.now();
           __browserGameTest.step(1,dt);
           const simulated=performance.now();
           if(tower){camera.position.set(cx+11,9,cz+38);camera.lookAt(cx,16,cz);}
           else{camera.position.set(-8,5,16);camera.lookAt(-13,3,-6);}
-          renderer.render(scene,camera);
+          this.draw();
           const end=performance.now();
           this.frames.push({tick:this.tick,elapsed:dt*1000,cpu:simulated-start,render:end-simulated,
             workMs:end-start,drawCalls:renderer.info.render.calls,
@@ -74,6 +76,7 @@ const {openGamePage,fixedReplayLoop}=require('./support/browser-runtime.cjs');
       };
     },scenario);
     const cdp=await runtime.context.newCDPSession(page);
+    const finishTrace=await startRenderTrace(cdp,page,'__collapsePerf');
     await cdp.send('Profiler.enable');await cdp.send('Profiler.start');
     if(realtime)await page.evaluate(()=>new Promise(resolve=>{
       let previous;
@@ -91,6 +94,7 @@ const {openGamePage,fixedReplayLoop}=require('./support/browser-runtime.cjs');
     const result=await page.evaluate(()=>({frames:__collapsePerf.frames,stats:voxelPhysics.stats(),
       removed:__collapsePerf.structures-voxelPhysics.stats().voxels,
       safety:__browserInputSafety.state()}));
+    if(finishTrace)await finishTrace(result.frames);
     const summary=(frames,key)=>{const values=frames.map(f=>f[key]).sort((a,b)=>a-b);
       return {median:values[Math.floor(values.length/2)],p95:values[Math.floor(values.length*0.95)],
         p99:values[Math.floor(values.length*0.99)],max:values.at(-1)};};

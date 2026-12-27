@@ -215,3 +215,32 @@ test('voxel culling keeps offscreen casters whose shadows reach the camera and r
   })()`);
   assert.deepEqual(result,{during:[true,false],after:[true,true]});
 });
+
+test('camera ray bounds follow mixed moving bodies and preserve registration order',()=>{
+  const runtime=createRuntime({seed:920});
+  const result=runtime.json(`(()=>{
+    const from=V(0,10,40),dir=V(0,0,-1);
+    const query=()=>getCameraOccluderCandidates(from,dir,80)
+      .filter(m=>m===legacy||m.userData.voxelChunk).map(m=>m.id);
+    const legacy=new THREE.Mesh();
+    legacy.userData={vehicle:true,minX:8,maxX:9,minZ:-1,maxZ:1};
+    for(let i=0;i<20;i++){
+      voxelPhysics.registerBuilding({x:i<16?7:0,y:10,z:i*2,width:1,height:1,depth:1,
+        voxelSize:0.25,shape:'solid',anchorBase:false,simulateLoads:false});
+      if(i===16){voxelPhysics.update(1/60,true);addOccluder(legacy);}
+    }
+    voxelPhysics.update(1/60,true);
+    const first=query();
+    legacy.userData.minX=-1;legacy.userData.maxX=1;
+    const mixed=query();
+    const b=voxelPhysics.chunks[0];
+    b.vel.x=-24;
+    for(let i=0;i<17;i++)voxelPhysics.update(1/60,true);
+    const moved=query();
+    removeOccluder(legacy);
+    const removed=query();
+    return {first:first.length,mixed:mixed.length,legacy:mixed.indexOf(legacy.id),
+      moved:moved[0]===b.mesh.id,removed:!removed.includes(legacy.id)&&removed.length===moved.length-1};
+  })()`);
+  assert.deepEqual(result,{first:4,mixed:5,legacy:1,moved:true,removed:true});
+});

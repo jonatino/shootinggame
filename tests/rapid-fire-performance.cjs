@@ -3,6 +3,7 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const assert=require('node:assert/strict');
+const {startRenderTrace}=require('./support/render-trace.cjs');
 const {openGamePage,fixedReplayLoop}=require('./support/browser-runtime.cjs');
 
 (async()=>{
@@ -47,13 +48,14 @@ const {openGamePage,fixedReplayLoop}=require('./support/browser-runtime.cjs');
       player.respawnShield=1000;updateCam(0);updateGuy(0);scene.updateMatrixWorld(true);
       const initial=voxelPhysics.stats();mouseHeld=mode==='fire';
       window.__rapidPerf={frames:[],initial,shots:playerWpn.shotSerial,ticks:simulationTicks,
+        draw(){renderer.render(scene,camera);},
         step(dt,time){
           const start=performance.now();
           const yaw=0.6+0.95*Math.sin(time*2.4),pitch=-0.27+0.22*Math.sin(time*3.1);
           const sensitivity=MOUSE_SENSITIVITY*gameSettings.sensitivity;
           applyMouseLookDelta(-(yaw-targetYaw)/sensitivity,(pitch-targetPitch)/sensitivity);
           __browserGameTest.step(1,dt);
-          const simulated=performance.now();renderer.render(scene,camera);
+          const simulated=performance.now();this.draw();
           const end=performance.now();
           this.frames.push({time,frameMs:dt*1000,cpu:simulated-start,render:end-simulated,
             workMs:end-start,drawCalls:renderer.info.render.calls,
@@ -61,6 +63,7 @@ const {openGamePage,fixedReplayLoop}=require('./support/browser-runtime.cjs');
         }};
     },mode);
     const cdp=await runtime.context.newCDPSession(page);
+    const finishTrace=await startRenderTrace(cdp,page,'__rapidPerf');
     await cdp.send('Profiler.enable');await cdp.send('Profiler.start');
     if(fixed)for(let batch=0;batch<10*hz/30;batch++)await page.evaluate(rate=>{
       for(let i=0;i<30;i++)__rapidPerf.step(1/rate,__rapidPerf.frames.length/rate);
@@ -78,6 +81,7 @@ const {openGamePage,fixedReplayLoop}=require('./support/browser-runtime.cjs');
     const result=await page.evaluate(()=>({initial:__rapidPerf.initial,frames:__rapidPerf.frames,
       simulationSeconds:(simulationTicks-__rapidPerf.ticks)/120,
       shots:playerWpn.shotSerial-__rapidPerf.shots,safety:__browserInputSafety.state()}));
+    if(finishTrace)await finishTrace(result.frames);
     const measured=result.frames.filter(f=>f.time>=0.5);
     const summarize=key=>{const samples=measured.map(f=>f[key]).sort((a,b)=>a-b);
       return {median:samples[Math.floor(samples.length/2)],p95:samples[Math.floor(samples.length*0.95)],

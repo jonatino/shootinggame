@@ -483,3 +483,54 @@ test('a crowded interpolation frame stages the next solve only when it has time'
   })()`);
   assert.deepEqual(result,{late:false,ready:true,afterSolve:false});
 });
+
+test('row floods match six-neighbor connectivity through bit 31 and defer equal splits',()=>{
+  const runtime=createVoxelRuntime({seed:8126});
+  const probe=runtime.evaluate('subject.__probe.majorityRemainder');
+  const nx=18,ny=12,nz=32,layer=nx*nz;
+  let seed=8126;
+  for(let trial=0;trial<24;trial++){
+    const vox=new Uint8Array(layer*ny),occupied=[];
+    for(let i=0;i<vox.length;i++){
+      const x=i%nx,y=Math.floor(i/layer),z=Math.floor(i/nx)%nz;
+      // Include disconnected equal halves, a bridge at the sign bit,
+      // disconnected chips and irregular caves.
+      seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+      if(trial===0?x!==8&&x!==9:trial===1?x!==8||z===31&&y===5:seed/2**32>0.28){
+        vox[i]=1;occupied.push(i);
+      }
+    }
+    const actual=probe({nx,ny,nz,layer,vox,occupied,indexCount:occupied.length,activeN:occupied.length});
+    if(!trial){assert.equal(actual,null);continue;}
+    if(trial===1)assert.equal(actual.left,0);
+    if(!actual)continue; // No strict majority proved, so the engine runs its ordered flood.
+    const seedCell=occupied[occupied.length>>1];
+    const reached=new Set([seedCell]);
+    for(const i of reached){
+      const x=i%nx,z=Math.floor(i/nx)%nz;
+      for(const j of [x?i-1:-1,x+1<nx?i+1:-1,z?i-nx:-1,z+1<nz?i+nx:-1,i-layer,i+layer])
+        if(vox[j])reached.add(j);
+    }
+    const expected=occupied.filter(i=>!reached.has(i));
+    assert.equal(actual.left,expected.length);
+    assert.deepEqual(Array.from(actual.cells),expected);
+  }
+});
+
+test('releasing full-width upper floors leaves a separate anchored shaft in place',()=>{
+  const runtime=createVoxelRuntime({seed:8127});
+  const result=runtime.json(`(()=>{
+    const brick=subject.material('brick',0x884422);
+    const st=staticBlock(0,2,0,6,4,2,{materialAt:(lx,ly,lz,x,y,z)=>{
+      if(y===0||x===16&&z===4)return brick;
+      if(y===1)return x===4&&z===4?brick:0;
+      return Math.abs(x-16)<=1&&Math.abs(z-4)<=1?0:brick;
+    }});
+    const p=st.origin.clone().add(new THREE.Vector3(4.5,1.5,4.5).multiplyScalar(st.vs));
+    subject.carveSphere(p,0.08,{only:st,noise:0,power:1.2});
+    const b=subject.chunks[0];
+    return {base:st.activeN,released:b.activeN,
+      anchored:!!st.vox[15*st.layer+4*st.nx+16],hole:!b.vox[4*b.nx+16]};
+  })()`);
+  assert.deepEqual(result,{base:24*8+15,released:(24*8-9)*14,anchored:true,hole:true});
+});

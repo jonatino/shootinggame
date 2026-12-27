@@ -67,9 +67,19 @@ GPU completion and display pacing can add more time. Use the real-time
 run to check actual frame intervals. When comparing builds, check the shot
 count, simulated time and final state as well as the timing percentiles.
 
+To investigate intermittent stalls, prefix either browser profile with
+`GAME_TEST_TRACE=1`. For example, run
+`GAME_TEST_TRACE=1 npm run test:rapid-fire-perf -- trace - fire fixed120`.
+Each frame's `drawTrace` in the JSON includes elapsed time and Chromium
+main-thread CPU time in milliseconds during render submission. A large gap
+indicates time blocked or descheduled. The `gc` and `commandWait` flags
+indicate overlapping GC or WebGL command waits on that thread. This diagnostic
+adds overhead. Use untraced runs for performance comparisons.
+
 The guarded `browser-voxel-draws.test.cjs` compares individual and grouped
 draws in the same WebGL render target. It checks moving surfaces, actor
-pivots, a fresh cut, visibility changes and shadows, allowing one level of
+pivots, a batched parent with a transparent child, a material change,
+a fresh cut, visibility changes and shadows, allowing one level of
 rounding per color channel. It also checks that the grouped path reduces
 draw calls. WebGL1 uses individual draws.
 
@@ -188,6 +198,11 @@ contact forces alone.
 - **Release and presentation** (`voxel-release.test.cjs`)
   - detached walls keeping their meshes, with correct cut faces at chunk seams
   - reuse of clean surfaces after a second cut on an offset, moving grid
+  - comparison of compressed row searches with a six-neighbor flood,
+    including equal splits and a bridge in the highest bit of a row
+  - keeping an independently anchored shaft when upper floors detach
+  - camera rays retaining registration order across mixed vehicle and
+    voxel bodies, including motion between visual updates
   - matching contact impulses and poses with and without early contact
     preparation, including intervening velocity changes and voxel edits
   - immediate collider removal and wake-up when a supporting slab falls

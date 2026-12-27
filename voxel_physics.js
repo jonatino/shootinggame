@@ -176,6 +176,9 @@ root.createVoxelDestructionEngine=function createVoxelDestructionEngine(options)
      sat inside the authored structure, so colour noise survives splitting. */
   function createBody(nx,ny,nz,vs,isStatic){
     const count=nx*ny*nz;
+    // Install optional fields before the first collision. Growing bodies
+    // in different orders as they hit, burn, sleep and split invalidates
+    // optimized property access in the inner point and impulse loops.
     const body={
       id:nextBodyId++,isStatic,nx,ny,nz,vs,sx:vs,sy:vs,sz:vs,layer:nx*nz,count,
       vox:new Uint8Array(count),occupied:null,alive:null,tint:null,dmg:null,mark:null,
@@ -193,7 +196,16 @@ root.createVoxelDestructionEngine=function createVoxelDestructionEngine(options)
       integrity:null,removed:false,destroyed:false,
       st:null,dObj:null,mesh:null,inner:null,
       anchorBase:false,simulateLoads:false,materialKind:'masonry',
-      age:0,fireCount:0,lastHitAt:0
+      age:0,fireCount:0,lastHitAt:0,
+      indexCount:0,connectedCells:0,damaged:false,editSeedsFrom:null,
+      lowX:0,lowY:0,lowZ:0,halfX:0,halfY:0,halfZ:0,solidTop:0,
+      massInitialized:false,massCenter:null,materialCache:null,materialCacheN:0,
+      transformStamp:0,worldStamp:-1,worldPoints:null,pointQueries:0,pointRuns:null,
+      motion:null,preVel:null,pv:null,pw:null,supportList:null,supportStamp:-1,supportForce:0,
+      sweptBody:null,sweptImpact:0,sweptNormal:null,sweptPoints:null,
+      fractureCooldown:0,explosive:null,blastStamp:undefined,lastCrushAt:undefined,
+      lastRaycastCellTests:0,renderDirtyFlags:null,alignChunks:false,rx:0,ry:0,rz:0,
+      windows:null,faded:false,lastEdit:0
     };
     body.alive=body.vox;
     bodiesById.set(body.id,body);
@@ -326,6 +338,7 @@ root.createVoxelDestructionEngine=function createVoxelDestructionEngine(options)
     if(!b.isStatic)worldInverseInertia(b.R,b.invI,b.invIW);
   }
   /* Conservative world AABB of the occupied grid box. */
+  let boundsRevision=0;
   function refreshBodyBounds(b){
     if(b.isStatic){
       b.minX=b.origin.x;b.minY=b.origin.y;b.minZ=b.origin.z;
@@ -333,6 +346,7 @@ root.createVoxelDestructionEngine=function createVoxelDestructionEngine(options)
       b.solidTop=b.maxY;
       return;
     }
+    boundsRevision++;
     const R=b.R,hx=b.halfX,hy=b.halfY,hz=b.halfZ;
     const cx=b.lowX+hx-b.com.x,cy=b.lowY+hy-b.com.y,cz=b.lowZ+hz-b.com.z;
     const wx=b.pos.x+R[0]*cx+R[1]*cy+R[2]*cz,wy=b.pos.y+R[3]*cx+R[4]*cy+R[5]*cz,
@@ -1508,6 +1522,61 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     }
     return false;
   }
+  // A large collapse typically sheds a few chips from one connected
+  // section. Flood 32 Z neighbours at a time to identify that section.
+  // Only a strict majority can be skipped: equal-size pieces must still
+  // follow the ordinary seed order. The remaining bits are the exact
+  // complement, including isolated cells, for the ordered floods below.
+  let cutRows=new Int32Array(4096);
+  function findMajority(b){
+    const {nx,ny,nz,layer,vox,occupied,indexCount,activeN}=b;
+    if(nz>32||activeN<2048||nx*ny>activeN)return -1;
+    const rows=nx*ny;
+    if(cutRows.length<rows)cutRows=new Int32Array(rows);
+    const bits=cutRows;
+    bits.fill(0,0,rows);
+    let seed=-1,seedBit=0;
+    for(let k=0;k<indexCount;k++){
+      const i=occupied[k];if(!vox[i])continue;
+      const y=(i/layer)|0,z=((i-y*layer)/nx)|0,r=y*nx+i%nx;
+      bits[r]|=1<<z;
+      if(seed<0||k===(indexCount>>1)){seed=r;seedBit=1<<z;}
+    }
+    if(seed<0)return -1;
+    // Grow within a row, then propagate the reached Z coordinates to
+    // its four adjacent rows. Each push consumes at least one new voxel.
+    let head=0,tail=1;
+    splitStack[0]=seed;componentCells[0]=seedBit;
+    bits[seed]^=seedBit;
+    while(head<tail){
+      const r=splitStack[head];
+      let mask=componentCells[head++];
+      const available=bits[r]|mask;
+      for(;;){
+        const next=(mask|(mask<<1)|(mask>>>1))&available;
+        if(next===mask)break;
+        mask=next;
+      }
+      bits[r]&=~mask;
+      const x=r%nx;
+      for(let j=0;j<4;j++){
+        if((j===0&&!x)||(j===1&&x+1===nx))continue;
+        const q=j===0?r-1:j===1?r+1:j===2?r-nx:r+nx;
+        if(q<0||q>=rows)continue;
+        const neighbours=bits[q]&mask;
+        if(!neighbours)continue;
+        bits[q]^=neighbours;
+        splitStack[tail]=q;componentCells[tail++]=neighbours;
+      }
+    }
+    let left=0;
+    for(let r=0;r<rows;r++)for(let v=bits[r];v;v&=v-1)left++;
+    return left*2<activeN?left:-1;
+  }
+  function outsideMajority(b,i){
+    const y=(i/b.layer)|0,z=((i-y*b.layer)/b.nx)|0;
+    return cutRows[y*b.nx+i%b.nx]&(1<<z);
+  }
   /* Dynamic bodies split into their connected components; the largest keeps
      the body identity, the rest become new bodies with the same motion. */
   function splitDynamicBody(b,removed,context){
@@ -1519,11 +1588,13 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       b.connectedCells=b.activeN;
       return;
     }
+    const left=b.connectedCells===b.activeN+removed.length?findMajority(b):-1;
+    if(left===0){b.connectedCells=b.activeN;return;}
     const components=[];
     const base=nextMarkEpoch();
     let used=0;
     const flood=seed=>{
-      if(!vox[seed]||mark[seed]===base)return;
+      if(!vox[seed]||mark[seed]===base||(left>0&&!outsideMajority(b,seed)))return;
       const start=used;
       used=collectConnected(b,seed,base,start,true);
       components.push(componentCells.subarray(start,used));
@@ -1533,6 +1604,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       if(x>0)flood(r-1);if(x<nx-1)flood(r+1);
       if(z>0)flood(r-nx);if(z<nz-1)flood(r+nx);
       if(y>0)flood(r-layer);if(y<ny-1)flood(r+layer);
+      if(used===left)break;
       if(used===b.activeN&&components.length===1){b.connectedCells=used;return;}
     }
     if(components.length<=1&&(!components.length||components[0].length===b.activeN))return;
@@ -1545,7 +1617,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       if(k===keep)continue;
       releaseIsland(b,components[k],context,true);
     }
-    if(keep===0)b.connectedCells=b.activeN;
+    if(keep===0||used===left)b.connectedCells=b.activeN;
   }
   let splitStack=new Int32Array(4096),componentCells=new Int32Array(4096);
 
@@ -1647,11 +1719,17 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     while(end&&!vox[end-1])end--;
     return end;
   }
-  function removeLargeSection(st,cells,x0,y0,z0,x1,y1,z1){
+  function removeLargeSection(st,cells,x0,y0,z0,x1,y1,z1,upper){
     // A tower leaving only its foundations is cheaper to account for
     // from the remaining material. Preserve designed strengths and timers.
     const vox=st.vox,tint=st.tint,dmg=st.dmg;
-    for(let k=0;k<cells.length;k++){
+    if(upper){
+      const offset=y0*st.layer;
+      vox.fill(0,offset);
+      if(tint)tint.fill(0,offset);
+      if(dmg)dmg.fill(0,offset);
+      st.occupiedEnd=offset;
+    }else for(let k=0;k<cells.length;k++){
       const i=cells[k];vox[i]=0;
       if(tint)tint[i]=0;
       if(dmg)dmg[i]=0;
@@ -1687,12 +1765,19 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     }
     return {minX,minY:(minI/layer)|0,minZ,maxX,maxY:(maxI/layer)|0,maxZ};
   }
-  function copyIsland(src,b,cells,minX,minY,minZ,whole){
+  // A complete upper storey can be copied and cleared in contiguous
+  // ranges. Prove that every cell staying behind is below the cut first.
+  function onlyBelow(st,cut,remaining){
+    for(let i=0;i<cut;i++)if(st.vox[i]&&--remaining===0)return true;
+    return remaining===0;
+  }
+  function copyIsland(src,b,cells,minX,minY,minZ,whole,upper){
     const {nx,nz,layer}=src,bx=b.nx,bz=b.nz,hasTint=!!src.tint,hasDmg=!!src.dmg;
-    if(whole&&b.count===src.count){
-      b.vox.set(src.vox);
-      if(hasTint)b.tint.set(src.tint);
-      if(hasDmg)b.dmg.set(src.dmg);
+    if(upper||(whole&&b.count===src.count)){
+      const start=minY*layer,end=start+b.count;
+      b.vox.set(src.vox.subarray(start,end));
+      if(hasTint)b.tint.set(src.tint.subarray(start,end));
+      if(hasDmg)b.dmg.set(src.dmg.subarray(start,end));
     }else if(nx===bx&&nz===bz){
       // A complete storey keeps the same strides even when a footing
       // or another island remains in the source.
@@ -1746,7 +1831,9 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     const hasTint=!!src.tint,hasDmg=!!src.dmg;
     if(hasTint)b.tint=new Uint8Array(b.count);
     if(hasDmg)b.dmg=new Uint8Array(b.count);
-    copyIsland(src,b,cells,minX,minY,minZ,whole);
+    const large=src.isStatic&&count>=1024&&count>src.activeN*0.6;
+    const upper=large&&nx===bx&&nz===bz&&onlyBelow(src,minY*layer,src.activeN-count);
+    copyIsland(src,b,cells,minX,minY,minZ,whole,upper);
     b.activeN=count;
     if(connected)b.connectedCells=count;
     // Burning timber keeps its burn age and spread timers as it falls.
@@ -1775,8 +1862,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     }
     const dustColor=src.isStatic&&count>600?dustColorFor(src,cells[0]):null;
     if(whole)emptyStaticGrid(src);
-    else if(src.isStatic&&count>=1024&&count>src.activeN*0.6)
-      removeLargeSection(src,cells,minX,minY,minZ,maxX,maxY,maxZ);
+    else if(large)removeLargeSection(src,cells,minX,minY,minZ,maxX,maxY,maxZ,upper);
     else if(!src.isStatic&&count>=1024){
       // A large moving section has no static collision or integrity grid.
       // Invalidate its render neighbourhood once for the entire cut.
@@ -3196,17 +3282,19 @@ void main(){
   function splitComponents(b,ctx){
     if(b.removed||b.isStatic||!b.activeN)return;
     ensureMark(b);reserveFlood(b.activeN);
+    const left=findMajority(b);
+    if(left===0){b.connectedCells=b.activeN;return;}
     const epoch=nextMarkEpoch(),mark=b.mark,components=[];
     let used=0;
-    for(let k=0;k<b.indexCount&&used<b.activeN;k++){
-      const seed=b.occupied[k];if(mark[seed]===epoch)continue;
+    for(let k=0;k<b.indexCount&&used<(left>0?left:b.activeN);k++){
+      const seed=b.occupied[k];if(mark[seed]===epoch||(left>0&&!outsideMajority(b,seed)))continue;
       const start=used;
       used=collectConnected(b,seed,epoch,start,false);
       components.push(componentCells.subarray(start,used));
     }
-    if(components.length<2){b.connectedCells=b.activeN;return;}
+    if(left<0&&components.length<2){b.connectedCells=b.activeN;return;}
     components.sort((a,c)=>c.length-a.length);
-    for(let k=1;k<components.length;k++)releaseIsland(b,components[k],ctx,true);
+    for(let k=left>0?0:1;k<components.length;k++)releaseIsland(b,components[k],ctx,true);
     b.connectedCells=b.activeN;
     if(!b.removed&&b.massDirty)prepareDynamicAfterEdit(b);
   }
@@ -3622,13 +3710,16 @@ void main(){
   function bodyWorldPoints(b){
     if(b.pointsDirty)buildBodyPoints(b);
     if(b.worldStamp===b.transformStamp)return b.worldPoints;
-    const P=b.points,W=b.worldPoints,R=b.R,px=b.pos.x,py=b.pos.y,pz=b.pos.z;
-    for(let k=0,n=b.pointCount*3;k<n;k+=3){
+    transformPoints(b.points,b.worldPoints,b.R,b.pos.x,b.pos.y,b.pos.z,b.pointCount*3);
+    b.worldStamp=b.transformStamp;b.pointQueries=0;
+    return b.worldPoints;
+  }
+  // Keep the tight loop independent of any optional state on the body.
+  function transformPoints(P,W,R,px,py,pz,n){
+    for(let k=0;k<n;k+=3){
       const x=P[k],y=P[k+1],z=P[k+2];
       W[k]=px+R[0]*x+R[1]*y+R[2]*z;W[k+1]=py+R[3]*x+R[4]*y+R[5]*z;W[k+2]=pz+R[6]*x+R[7]*y+R[8]*z;
     }
-    b.worldStamp=b.transformStamp;b.pointQueries=0;
-    return W;
   }
   // Corner samples are in lattice order within each feature class.
   // Small neighbouring fragments only touch a few runs of a large slab.
@@ -4963,6 +5054,7 @@ void main(){
     wakeRegion,fires,applyImpulseAt,setBodyFaded,flashLight,addScorch,
     toBodyLocal,fromBodyLocal,toBodyLocalDirection,fromBodyLocalDirection,isBodyAlive,solidNearLocal,
     fractureBody,settleWorld,prepareDraws,
+    get boundsRevision(){return boundsRevision;},
     get physicsStep(){return PHYSICS_STEP;}
   };
 };

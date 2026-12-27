@@ -701,7 +701,7 @@ function poseVehicleDriver(vehicle){
     applyLimbIK(chain,driverTarget,driverPole,1);
     chain.foot.quaternion.copy(chain.root.quaternion).multiply(chain.joint.quaternion).invert();
   }
-  vehicle.mesh.updateMatrixWorld(true);guy.updateMatrixWorld(true);
+  vehicle.steeringWheel.updateWorldMatrix(true,false);tilt.updateWorldMatrix(true,false);
   for(const [chain,side] of [[armL,1],[armR,-1]]){
     chain.root.visible=true;chain.root.position.set(side*0.32,1.51,0);
     driverHandWorld.set(-side*0.2,0,0);
@@ -1129,7 +1129,10 @@ function updateGuy(dt){
     gunGroup.scale.setScalar(dampValue(gunGroup.scale.x,1,16,dt));
   }
 
-  guy.updateMatrixWorld(true);
+  // The IK targets read tilt and the weapon. Updating the muzzle's
+  // ancestor chain is sufficient here. Hand and foot world-quaternion
+  // queries refresh their own chains after IK, before the render pass.
+  gunGroup.updateWorldMatrix(true,false);
   const limbBlend=1-Math.exp(-18*dt);
   if(climbing&&contactHold){
     if(moving&&fromHold&&toHold){
@@ -1237,7 +1240,6 @@ function updateGuy(dt){
     setClimbPole(climbHandNormalR,1,1,0.7,-0.7,bendClimbR);
     applyLimbIK(armL,handTargetL,bendClimbL,limbBlend);
     applyLimbIK(armR,handTargetR,bendClimbR,limbBlend);
-    guy.updateMatrixWorld(true);
     poseHandToSurface(armL,climbHandNormalL,limbBlend);
     poseHandToSurface(armR,climbHandNormalR,limbBlend);
     /* The body faces the wall while climbing, so local +Z is the wall-facing side. */
@@ -1353,7 +1355,6 @@ function updateGuy(dt){
     }
     applyLimbIK(armL,handTargetL,bendVaultL,limbBlend);
     applyLimbIK(armR,handTargetR,bendVaultR,limbBlend);
-    guy.updateMatrixWorld(true);
     if(lowVault){
       const lowRelease=smooth5(Math.max(0,Math.min(1,(vaultK-0.38)/0.25)));
       vaultHandNormal.copy(player.vaultContactNormal).lerp(UP,lowRelease).normalize();
@@ -1467,7 +1468,6 @@ function updateGuy(dt){
       -0.31-weaponSprint*0.04-accelForward*0.035-recoilLoad*0.07,-0.76);
     applyLimbIK(armL,handTargetL,bendGroundL,limbBlend);
     applyLimbIK(armR,handTargetR,bendGroundR,limbBlend);
-    guy.updateMatrixWorld(true);
     /* The trigger hand is still a weapon hand for a pistol. Previously the
        one-handed branch relaxed both palms, leaving the primary forearm aimed
        at an invisible grip and making the sidearm pose read as a missing arm. */

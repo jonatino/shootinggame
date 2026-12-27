@@ -951,7 +951,7 @@ function shoot(){
   if(weaponShotSounds[w.name])weaponShotSounds[w.name]();
   /* Fire from the rendered muzzle so the projectile, flash, and weapon stay aligned. */
   const start=shotStart.fromArray(weaponMuzzlePoints[playerWpn.cur]||weaponMuzzlePoints.rpg);
-  guy.updateMatrixWorld(true);
+  gunGroup.updateWorldMatrix(true,false);
   gunGroup.localToWorld(start);
   resolveMuzzleObstruction(start);
   const camDir=resolveCursorShot(start,shotBaseDir);
