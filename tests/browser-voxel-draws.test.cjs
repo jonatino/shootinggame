@@ -43,7 +43,22 @@ test('batched voxel surfaces and actor pivots match individual color and shadow 
       const lens=new THREE.Mesh(new THREE.BoxGeometry(0.35,0.35,0.15),
         new THREE.MeshPhongMaterial({transparent:true,opacity:0.5}));
       lens.position.z=0.35;parts[0].add(lens);
+      // Force the matrix texture to grow, then reuse rows when whole
+      // groups leave the view. A stale row would move an unrelated rig.
+      const extras=[];
+      for(let i=0;i<17;i++){
+        const group=new THREE.Group();
+        group.position.set((i-8)*0.4,1.9,-0.4);
+        for(let j=0;j<3;j++){
+          const part=parts[j+1].clone();
+          part.position.set(0,j*0.16,0);
+          part.scale.setScalar(0.24);
+          group.add(part);
+        }
+        world.add(group);extras.push(group);
+      }
       const originals=new Set(world.children);
+      for(const group of extras)draws.addRig(group);
       draws.addRig(rig);
       draws.addActors([actor]);
       const w=480,h=270,target=new THREE.WebGLRenderTarget(w,h);
@@ -75,6 +90,7 @@ test('batched voxel surfaces and actor pivots match individual color and shadow 
       blocks[1].inner.children[0].visible=false;
       actor.parts.rightArm.rotation.z=1.3;
       rig.rotation.y=0.6;parts[2].visible=false;
+      for(let i=0;i<extras.length;i+=2)extras[i].visible=false;
       parts[3].material=new THREE.MeshLambertMaterial({transparent:true,opacity:0.4});
       engine.carveSphere(blocks[2].origin.clone().add(new THREE.Vector3(0.375,0.875,0.875)),
         0.16,{power:1.2,only:blocks[2],noise:0});
@@ -90,7 +106,7 @@ test('batched voxel surfaces and actor pivots match individual color and shadow 
     assert.equal(result.safety.requests,0);
     assert.equal(result.safety.nativeLocked,false);
     assert.deepEqual(runtime.errors,[]);
-    if(!result.frames)return t.skip('WebGL2 matrix arrays unavailable');
+    if(!result.frames)return t.skip('WebGL2 vertex textures unavailable');
     for(const frame of result.frames){
       assert.ok(frame.packed<frame.plain,JSON.stringify(frame));
       assert.equal(frame.errors,0,JSON.stringify(frame));

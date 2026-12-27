@@ -73,15 +73,17 @@ To investigate intermittent stalls, prefix either browser profile with
 Each frame's `drawTrace` in the JSON includes elapsed time and Chromium
 main-thread CPU time in milliseconds during render submission. A large gap
 indicates time blocked or descheduled. The `gc` and `commandWait` flags
-indicate overlapping GC or WebGL command waits on that thread. This diagnostic
-adds overhead. Use untraced runs for performance comparisons.
+indicate overlapping GC or WebGL command waits on that thread. `commandWaitMs`
+counts the time spent waiting for command-buffer space or a reply, with
+overlapping events counted once. The thread clock excludes time spent waiting.
+This diagnostic adds overhead. Use untraced runs for performance comparisons.
 
 The guarded `browser-voxel-draws.test.cjs` compares individual and grouped
 draws in the same WebGL render target. It checks moving surfaces, actor
 pivots, a batched parent with a transparent child, a material change,
 a fresh cut, visibility changes and shadows, allowing one level of
 rounding per color channel. It also checks that the grouped path reduces
-draw calls. WebGL1 uses individual draws.
+draw calls. WebGL2 reads a shared Float32 texture of per-part matrices. WebGL1 uses individual draws.
 
 ## Scenario rules
 

@@ -1,5 +1,25 @@
 'use strict';
 
+// Chromium reports a full command buffer separately from synchronous
+// replies. These events often nest, so count the union of their spans.
+function summarizeDraw(a,b,events){
+  const trace={elapsedMs:(b.ts-a.ts)/1000,threadMs:(b.tts-a.tts)/1000,
+    gc:false,commandWait:false,commandWaitMs:0};
+  let end=a.ts;
+  for(const e of events){
+    if(e.ts>=b.ts)break;
+    if(e.pid!==a.pid||e.tid!==a.tid||e.ts+e.dur<=a.ts)continue;
+    if(e.name.endsWith('GC')){trace.gc=true;continue;}
+    const start=Math.max(end,e.ts);
+    end=Math.max(end,Math.min(b.ts,e.ts+e.dur));
+    if(end>start)trace.commandWaitMs+=(end-start)/1000;
+  }
+  trace.commandWait=trace.commandWaitMs>0;
+  return trace;
+}
+
+const waitEvent=/^(ImplementationBase::WaitForCmd|CommandBufferHelper::WaitFor(?:AvailableEntries\d*|Token)|CommandBufferProxyImpl::WaitFor(?:GetOffset|TokenInRange))$/;
+
 // Optional diagnostic pass. Elapsed time includes periods when the renderer
 // thread is blocked or descheduled. Chromium's thread clock excludes both.
 // Keep just the frame markers and possible causes, not a whole browser trace.
@@ -9,7 +29,7 @@ async function startRenderTrace(cdp,page,probeName){
   cdp.on('Tracing.dataCollected',({value})=>{
     for(const e of value){
       if(e.cat==='blink.user_timing'&&e.name.startsWith('game.draw.'))marks.set(e.name,e);
-      if(e.dur&&(e.name==='MajorGC'||e.name==='MinorGC'||e.name==='ImplementationBase::WaitForCmd'))
+      if(e.dur&&(e.name==='MajorGC'||e.name==='MinorGC'||waitEvent.test(e.name)))
         events.push(e);
     }
   });
@@ -31,17 +51,12 @@ async function startRenderTrace(cdp,page,probeName){
     const {dataLossOccurred}=await complete;
     if(dataLossOccurred)throw Error('Incomplete Chromium trace');
     if(marks.size!==frames.length*2)throw Error('Expected one traced draw per replay frame');
+    events.sort((a,b)=>a.ts-b.ts);
     for(let i=0;i<frames.length;i++){
       const a=marks.get('game.draw.'+i),b=marks.get('game.draw.'+i+'.end');
       if(!a||!b||a.tid!==b.tid||!Number.isFinite(a.tts)||!Number.isFinite(b.tts))
         throw Error('Chromium did not supply matching render-thread timestamps at frame '+i);
-      const threadMs=(b.tts-a.tts)/1000;
-      const trace=frames[i].drawTrace={elapsedMs:(b.ts-a.ts)/1000,threadMs,gc:false,commandWait:false};
-      for(const e of events){
-        if(e.pid!==a.pid||e.tid!==a.tid||e.ts>=b.ts||e.ts+e.dur<=a.ts)continue;
-        if(e.name.endsWith('GC'))trace.gc=true;
-        else trace.commandWait=true;
-      }
+      frames[i].drawTrace=summarizeDraw(a,b,events);
     }
   };
 }

@@ -534,3 +534,59 @@ test('releasing full-width upper floors leaves a separate anchored shaft in plac
   })()`);
   assert.deepEqual(result,{base:24*8+15,released:(24*8-9)*14,anchored:true,hole:true});
 });
+
+test('a slab with overlapping courses keeps the stump and transfers tint and damage exactly',()=>{
+  const runtime=createVoxelRuntime({seed:8131});
+  const result=runtime.json(`(()=>{
+    const brick=subject.material('brick',0x884422);
+    const st=staticBlock(0,2,0,6,4,2,{materialAt:(lx,ly,lz,x,y,z)=>{
+      if(!y||x===12&&z===4&&y<=3)return brick;
+      if(y===1)return x===4&&z===4?brick:0;
+      if(y<=4&&Math.abs(x-12)<=1&&Math.abs(z-4)<=1)return 0;
+      return brick;
+    }});
+    const cut=st.layer+4*st.nx+4;
+    st.tint=new Uint8Array(st.count);
+    st.dmg=new Uint8Array(st.count);
+    for(let i=0;i<st.count;i++)if(st.vox[i]){
+      st.tint[i]=i%5;st.dmg[i]=i%91;
+    }
+    const before=[st.vox.slice(),st.tint.slice(),st.dmg.slice()];
+    const p=st.origin.clone().add(new THREE.Vector3(4.5,1.5,4.5).multiplyScalar(st.vs));
+    subject.carveSphere(p,0.08,{only:st,noise:0,power:1.2});
+    const b=subject.chunks[0];
+    let errors=0;
+    for(let i=0;i<st.count;i++){
+      const j=i-2*st.layer,stump=i%st.layer===4*st.nx+12&&i<4*st.layer;
+      for(const [k,name] of ['vox','tint','dmg'].entries()){
+        const expected=i===cut?0:before[k][i];
+        if(st[name][i]!==((j<0||stump)?expected:0))errors++;
+        if(j>=0&&b[name][j]!==(!stump?expected:0))errors++;
+      }
+    }
+    return {base:st.activeN,pieces:subject.chunks.length,released:b.activeN,errors};
+  })()`);
+  assert.deepEqual(result,{base:24*8+3,pieces:1,released:14*24*8-3*9,errors:0});
+});
+
+test('interpolated chip uploads merge adjacent additions until Three consumes them',()=>{
+  const runtime=createVoxelRuntime({seed:8132});
+  const result=runtime.json(`(()=>{
+    const mesh=subject.debrisMesh,attrs=[mesh.instanceMatrix,mesh.instanceColor];
+    const add=()=>{
+      subject.emitDebris(new THREE.Vector3(1,3,2),new THREE.Vector3(),0.1);
+      subject.syncVisuals();
+    };
+    const ranges=()=>attrs.map(a=>[a.updateRange.offset,a.updateRange.count]);
+    add();add();add();
+    for(const a of attrs)a.updateRange.count=-1;
+    add();const first=ranges();
+    add();const both=ranges();
+    for(const a of attrs)a.updateRange.count=-1;
+    subject.update(1/60);
+    return {first,both,stepped:ranges()};
+  })()`);
+  assert.deepEqual(result.first,[[48,16],[9,3]]);
+  assert.deepEqual(result.both,[[48,32],[9,6]]);
+  assert.deepEqual(result.stepped,[[0,80],[9,-1]]);
+});

@@ -4,39 +4,56 @@
    the next draw, so active fractures use the regular chunk path immediately. */
 function createVoxelDraws(renderer,scene){
   if(!renderer.capabilities||!renderer.capabilities.isWebGL2||
-     renderer.capabilities.maxVertexUniforms<256)return null;
+     !renderer.capabilities.vertexTextures)return null;
 
   const size=16,groups=[],candidates=[],records=new WeakMap(),masked=[];
   let frame=1;
   const mv=new THREE.Matrix4(),normal=new THREE.Matrix3(),sphere=new THREE.Sphere();
 
-  // The same local vertices and lattice coordinates feed the original
-  // lighting shader. Supply exactly the matrices Three would upload for each
-  // mesh, including a separate model-view matrix for the depth pass.
-  function bindMatrices(material,matrices,base){
+  // Large uniform arrays are copied inline into Chromium's command
+  // buffer for every group, in both passes. Stream the same Float32
+  // matrices once and select one row per visible group instead.
+  // Each slot stores view, world, normal and shadow view (4+4+3+4 texels).
+  const width=15*size,rowSize=width*4;
+  const palette=new THREE.DataTexture(new Float32Array(16*rowSize),width,16,
+    THREE.RGBAFormat,THREE.FloatType);
+  function reserveRow(row){
+    const image=palette.image;
+    if(row===image.height){
+      const next=new Float32Array(image.data.length+8*rowSize);
+      next.set(image.data);
+      image.data=next;image.height+=8;
+    }
+    return image.data;
+  }
+  function bindMatrices(material,row,base){
     material.onBeforeCompile=shader=>{
       if(base)base.onBeforeCompile(shader,renderer);
-      shader.uniforms.surfaceView={value:matrices.view};
-      let declarations=`attribute float surface;
-uniform mat4 surfaceView[${size}];
+      shader.uniforms.surfaceMatrices={value:palette};
+      shader.uniforms.surfaceRow=row;
+      const declarations=`attribute float surface;
+uniform highp sampler2D surfaceMatrices;
+uniform int surfaceRow;
+vec4 columnAt(int i){
+  return texelFetch(surfaceMatrices,ivec2(int(surface)*15+i,surfaceRow),0);
+}
+mat4 matrixAt(int i){
+  return mat4(columnAt(i),columnAt(i+1),columnAt(i+2),columnAt(i+3));
+}
 `;
       let src=shader.vertexShader;
       if(base){
-        shader.uniforms.surfaceWorld={value:matrices.world};
-        shader.uniforms.surfaceNormal={value:matrices.normal};
-        declarations+=`uniform mat4 surfaceWorld[${size}];
-uniform mat3 surfaceNormal[${size}];
-`;
         src=src.replace('#include <defaultnormal_vertex>',
-          THREE.ShaderChunk.defaultnormal_vertex.replace('normalMatrix','surfaceNormal[slot]'))
+          THREE.ShaderChunk.defaultnormal_vertex.replace('normalMatrix',
+            'mat3(columnAt(8).xyz,columnAt(9).xyz,columnAt(10).xyz)'))
           .replace('#include <worldpos_vertex>',
-            THREE.ShaderChunk.worldpos_vertex.replace('modelMatrix','surfaceWorld[slot]'));
+            THREE.ShaderChunk.worldpos_vertex.replace('modelMatrix','matrixAt(4)'));
       }
       shader.vertexShader=declarations+src.replace('void main() {',`void main() {
-        int slot=int(surface);
-        if(surfaceView[slot][3][3]==0.0){gl_Position=vec4(2.,2.,2.,1.);return;}`)
+        mat4 surfaceView=matrixAt(${base?0:11});
+        if(surfaceView[3][3]==0.0){gl_Position=vec4(2.,2.,2.,1.);return;}`)
         .replace('#include <project_vertex>',
-          THREE.ShaderChunk.project_vertex.replace('modelViewMatrix','surfaceView[slot]'));
+          THREE.ShaderChunk.project_vertex.replace('modelViewMatrix','surfaceView'));
     };
     material.customProgramCacheKey=()=>base?'surface-'+base.type+'-'+base.customProgramCacheKey():'surface-depth-v1';
   }
@@ -123,6 +140,7 @@ uniform mat3 surfaceNormal[${size}];
         mesh.instanceMatrix.array.set(m.instanceMatrix.array,first*16);
         colors.set(m.instanceColor.array,first*3);
         slots.fill(k,first,first+m.count);first+=m.count;
+        group[k].start=0;group[k].end=first;
       }
       geometry.setAttribute('surface',new THREE.InstancedBufferAttribute(slots,1));
       mesh.instanceColor=new THREE.InstancedBufferAttribute(colors,3);
@@ -130,17 +148,24 @@ uniform mat3 surfaceNormal[${size}];
     }
   }
   function addGroup(mesh,parts,actors){
-    const color={view:new Float32Array(16*size),world:new Float32Array(16*size),normal:new Float32Array(9*size)};
-    const shadow={view:new Float32Array(16*size)};
+    const row={value:0};
     const base=parts[0].mesh.material,material=mesh.material;
     const depth=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
-    bindMatrices(material,color,base);bindMatrices(depth,shadow);
+    bindMatrices(material,row,base);bindMatrices(depth,row);
 
     mesh.customDepthMaterial=depth;mesh.castShadow=true;mesh.receiveShadow=parts[0].mesh.receiveShadow;
     mesh.matrixAutoUpdate=false;mesh.frustumCulled=false;mesh.raycast=()=>{};
     scene.add(mesh);
     for(const p of parts)p.packed=true;
-    groups.push({mesh,parts,color,shadow,actors,base,remaining:parts.length});
+    // Three r128 draws depth first, then invokes onBeforeRender for
+    // the camera. Avoid processing a shadow-only span again in color.
+    const group={mesh,parts,row,actors,base,remaining:parts.length,start:0,end:0};
+    mesh.onBeforeRender=()=>setRange(mesh,group.start,group.end);
+    groups.push(group);
+  }
+  function setRange(mesh,start,end){
+    if(mesh.isInstancedMesh)mesh.count=end;
+    else mesh.geometry.setDrawRange(start,end-start);
   }
   function consider(mesh,inView){
     if(!mesh.visible||!mesh.castShadow||mesh.material.transparent||mesh.geometry.index.count>6*1024)return;
@@ -170,8 +195,9 @@ uniform mat3 surfaceNormal[${size}];
     candidates.length=0;
     if(shadows)sun.shadow.updateMatrices(sun);
     const shadowFrustum=shadows&&sun.shadow.getFrustum();
+    let rows=0;
     for(let i=groups.length-1;i>=0;i--){
-      const {mesh,parts,color,shadow,actors,base}=groups[i];
+      const {mesh,parts,row,actors,base}=groups[i];
       // Discard sparse pages before suppressing any original draws. Live
       // parts can form a new group next frame, releasing stale GPU storage.
       if(!actors&&groups[i].remaining<size/2){
@@ -180,19 +206,20 @@ uniform mat3 surfaceNormal[${size}];
         groups.splice(i,1);
         continue;
       }
-      let first=Infinity,end=0;
-      let visible=false,casts=false,remaining=0;
+      const data=reserveRow(rows);
+      row.value=rows;
+      let first=Infinity,end=0,shadowFirst=Infinity,shadowEnd=0,remaining=0;
       for(let k=0;k<parts.length;k++){
-        const p=parts[k],o=k*16;
+        const p=parts[k],o=rows*rowSize+k*60;
+        // A zero bottom-right entry masks the slot independently in each pass.
+        data[o+15]=data[o+59]=0;
         if(!p)continue;
         const m=p.mesh;
         if(actors){
           if(m.material!==(p.material||base)||!m.material.visible||!attached(m)){
-            color.view[o+15]=shadow.view[o+15]=0;
             continue;
           }
         }else if(p.seen!==frame){
-          color.view[o+15]=shadow.view[o+15]=0;
           if(!m.parent||m.geometry!==p.geometry||m.geometry.index.version!==p.version||records.get(m)!==p){
             p.packed=false;parts[k]=null;
           }else remaining++;
@@ -203,19 +230,20 @@ uniform mat3 surfaceNormal[${size}];
         if(actors||shadows)sphere.copy(m.geometry.boundingSphere).applyMatrix4(world);
         if(actors)p.inView=!m.frustumCulled||frustum.intersectsSphere(sphere);
         const inShadow=shadows&&(!m.frustumCulled||shadowFrustum.intersectsSphere(sphere));
-        if(!actors&&(p.inView||inShadow)){
-          first=Math.min(first,p.start);end=Math.max(end,p.end);
-        }
         if(p.inView){
-          visible=true;
-          mv.multiplyMatrices(view.matrixWorldInverse,world).toArray(color.view,o);
-          normal.getNormalMatrix(mv).toArray(color.normal,k*9);
-          world.toArray(color.world,o);
-        }else color.view[o+15]=0;
+          first=Math.min(first,p.start);end=Math.max(end,p.end);
+          mv.multiplyMatrices(view.matrixWorldInverse,world).toArray(data,o);
+          world.toArray(data,o+16);
+          const n=normal.getNormalMatrix(mv).elements;
+          for(let j=0;j<3;j++){
+            const off=o+32+j*4;
+            data[off]=n[j*3];data[off+1]=n[j*3+1];data[off+2]=n[j*3+2];
+          }
+        }
         if(inShadow){
-          casts=true;
-          mv.multiplyMatrices(sun.shadow.camera.matrixWorldInverse,world).toArray(shadow.view,o);
-        }else shadow.view[o+15]=0;
+          shadowFirst=Math.min(shadowFirst,p.start);shadowEnd=Math.max(shadowEnd,p.end);
+          mv.multiplyMatrices(sun.shadow.camera.matrixWorldInverse,world).toArray(data,o+44);
+        }
         // An animated mesh can itself be a pivot. Mask only its own
         // draw in both passes so its descendants can still be rendered.
         if(m.children.length){
@@ -223,9 +251,13 @@ uniform mat3 surfaceNormal[${size}];
         }else{m.visible=false;hidden.push(m);}
       }
       groups[i].remaining=remaining;
-      mesh.castShadow=casts;mesh.visible=visible||casts;
-      if(!actors&&mesh.visible)mesh.geometry.setDrawRange(first,end-first);
+      mesh.castShadow=shadowEnd>0;mesh.visible=end>0||mesh.castShadow;
+      if(!mesh.visible)continue;
+      rows++;
+      groups[i].start=end?first:0;groups[i].end=end;
+      if(mesh.castShadow)setRange(mesh,shadowFirst,shadowEnd);
     }
+    if(rows)palette.needsUpdate=true;
     frame++;
   }
   function restore(){

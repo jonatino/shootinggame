@@ -17,7 +17,7 @@
    occlusion and per-voxel colour variation. */
 root.createVoxelDestructionEngine=function createVoxelDestructionEngine(options){
   const THREE=options.THREE,scene=options.scene;
-  const {floor,min,max,abs,sqrt,exp,sin,cos,imul}=Math;
+  const {floor,min,max,abs,sqrt,exp,sin,cos,imul,clz32}=Math;
   const noop=()=>{};
   const addStaticBox=options.addStaticBox||noop;
   const removeStaticBox=options.removeStaticBox||noop;
@@ -205,7 +205,12 @@ root.createVoxelDestructionEngine=function createVoxelDestructionEngine(options)
       sweptBody:null,sweptImpact:0,sweptNormal:null,sweptPoints:null,
       fractureCooldown:0,explosive:null,blastStamp:undefined,lastCrushAt:undefined,
       lastRaycastCellTests:0,renderDirtyFlags:null,alignChunks:false,rx:0,ry:0,rz:0,
-      windows:null,faded:false,lastEdit:0
+      windows:null,faded:false,lastEdit:0,
+      // Authored grids, loose props and pieces cut from buildings run
+      // through the same meshing, mass and contact loops.
+      prop:false,propRelease:false,shape:null,bondScale:1,baseColor:null,avgVoxelMass:0,
+      collisionDirty:null,collisionDirtyFlags:null,pendingSeeds:null,
+      supported:null,supportedVersion:-1,overlapStamp:-1
     };
     body.alive=body.vox;
     bodiesById.set(body.id,body);
@@ -526,34 +531,33 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   const PAD=RENDER_CHUNK+2,meshStride=[1,PAD*PAD,PAD];
   const maskKeys=new Int32Array(RENDER_CHUNK*RENDER_CHUNK);
   const meshCells=new Uint16Array(PAD**3),opaque=new Uint8Array(PAD**3);
+  // A row in each of the three face orientations fits in a word,
+  // including the one-cell halo. Keep glass separate from opaque coverage.
+  const stride=PAD*PAD,filledRows=new Int32Array(stride*3),solidRows=new Int32Array(stride*3);
+  const faceRows=new Int32Array(RENDER_CHUNK);
   function stageChunk(b,lo,hi){
-    meshCells.fill(0);opaque.fill(0);
+    filledRows.fill(0);solidRows.fill(0);opaque.fill(0);
     const x0=max(0,lo[0]-1),x1=min(b.nx,hi[0]+1);
     const y0=max(0,lo[1]-1),y1=min(b.ny,hi[1]+1);
     const z0=max(0,lo[2]-1),z1=min(b.nz,hi[2]+1);
     const vox=b.vox,tint=b.tint;
-    let lx=hi[0],ly=hi[1],lz=hi[2],hx=lo[0],hy=lo[1],hz=lo[2];
+    let inside=false;
     for(let y=y0;y<y1;y++)for(let z=z0;z<z1;z++){
       let src=(y*b.nz+z)*b.nx+x0;
-      let dst=((y-lo[1]+1)*PAD+z-lo[2]+1)*PAD+x0-lo[0]+1;
-      const inside=y>=lo[1]&&y<hi[1]&&z>=lo[2]&&z<hi[2];
-      for(let x=x0;x<x1;x++,src++,dst++){
+      const v=y-lo[1]+1,w=z-lo[2]+1;
+      let u=x0-lo[0]+1,dst=(v*PAD+w)*PAD+u;
+      for(let x=x0;x<x1;x++,u++,src++,dst++){
         const p=vox[src];if(!p)continue;
+        if(x>=lo[0]&&x<hi[0]&&y>=lo[1]&&y<hi[1]&&z>=lo[2]&&z<hi[2])inside=true;
         meshCells[dst]=p|(tint?tint[src]<<8:0);
-        opaque[dst]=palKind[p]===KIND.GLASS?0:1;
-        if(inside&&x>=lo[0]&&x<hi[0]){
-          lx=min(lx,x);hx=max(hx,x+1);
-          ly=min(ly,y);hy=max(hy,y+1);
-          lz=min(lz,z);hz=max(hz,z+1);
-        }
+        const a=u*PAD+w,c=stride+v*PAD+u,d=2*stride+w*PAD+v;
+        filledRows[a]|=1<<v;filledRows[c]|=1<<w;filledRows[d]|=1<<u;
+        if(palKind[p]===KIND.GLASS)continue;
+        opaque[dst]=1;
+        solidRows[a]|=1<<v;solidRows[c]|=1<<w;solidRows[d]|=1<<u;
       }
     }
-    // Fracture leaves thin, sparse surfaces. Trim all six face scans,
-    // keeping the full halo in place for occlusion and seam lighting.
-    if(lx>=hx)return -1;
-    const first=((ly-lo[1]+1)*PAD+lz-lo[2]+1)*PAD+lx-lo[0]+1;
-    lo[0]=lx;lo[1]=ly;lo[2]=lz;hi[0]=hx;hi[1]=hy;hi[2]=hz;
-    return first;
+    return inside;
   }
   /* Greedy mesh one chunk, merging faces with identical palette, tint and
      ambient-occlusion corners. Faces between voxels of the same body are
@@ -563,24 +567,30 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     const start=[cx*RENDER_CHUNK-b.rx,cy*RENDER_CHUNK-b.ry,cz*RENDER_CHUNK-b.rz];
     const lo=[max(0,start[0]),max(0,start[1]),max(0,start[2])];
     const hi=[min(b.nx,start[0]+RENDER_CHUNK),min(b.ny,start[1]+RENDER_CHUNK),min(b.nz,start[2]+RENDER_CHUNK)];
-    const base=stageChunk(b,lo,hi);
-    if(base<0)return;
+    if(!stageChunk(b,lo,hi))return;
+    const base=stride+PAD+1;
     const ox=b.ox,oy=b.oy,oz=b.oz;
     for(let axis=0;axis<3;axis++){
       const u=(axis+1)%3,v=(axis+2)%3;
       const du=hi[u]-lo[u],dv=hi[v]-lo[v];
       const su=meshStride[u],sv=meshStride[v],sd=meshStride[axis];
+      const active=(1<<du)-1;
       for(let sign=-1;sign<=1;sign+=2){
         const delta=sd*sign;
         for(let d=lo[axis];d<hi[axis];d++){
           const first=base+(d-lo[axis])*sd;
-          let any=false;
+          const row=axis*stride+(d-lo[axis]+1)*PAD+1;
+          let any=0;
+          for(let j=0;j<dv;j++){
+            const k=row+j,f=k+PAD*sign;
+            const visible=filledRows[k]&~solidRows[f]&(solidRows[k]|~filledRows[f]);
+            any|=faceRows[j]=(visible>>>1)&active;
+          }
+          if(!any)continue;
           maskKeys.fill(0,0,du*dv);
-          for(let j=0;j<dv;j++)for(let i=0;i<du;i++){
-            const idx=first+j*sv+i*su,cell=meshCells[idx];
-            if(!cell)continue;
-            const front=idx+delta;
-            if(opaque[front]||(!opaque[idx]&&meshCells[front]))continue;
+          for(let j=0;j<dv;j++)for(let bits=faceRows[j];bits;bits&=bits-1){
+            const i=31-clz32(bits&-bits);
+            const idx=first+j*sv+i*su,cell=meshCells[idx],front=idx+delta;
             const sUm=opaque[front-su],sUp=opaque[front+su];
             const sVm=opaque[front-sv],sVp=opaque[front+sv];
             const cMM=opaque[front-su-sv],cPM=opaque[front+su-sv];
@@ -590,11 +600,10 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
             const a2=sUp&&sVp?0:3-(sUp+sVp+cPP);
             const a3=sUm&&sVp?0:3-(sUm+sVp+cMP);
             maskKeys[j*du+i]=cell|(a0<<16)|(a1<<18)|(a2<<20)|(a3<<22);
-            any=true;
           }
-          if(!any)continue;
           const plane=d+(sign>0?1:0);
           for(let j=0;j<dv;j++){
+            if(!faceRows[j])continue;
             for(let i=0;i<du;){
               const key=maskKeys[j*du+i];
               if(!key){i++;continue;}
@@ -1471,7 +1480,9 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       if(z>0)visitSeed(r-nx);if(z<nz-1)visitSeed(r+nx);
       if(y>0)visitSeed(r-layer);if(y<ny-1)visitSeed(r+layer);
     }
-    for(const island of islands)releaseIsland(st,island,context,true);
+    // With just one detached component, the search tag also identifies
+    // every cell that can be copied out in a contiguous slab.
+    for(const island of islands)releaseIsland(st,island,context,true,islands.length===1?base+1:0);
     // A dependent may release outside processEdits. Its old colliders must
     // disappear before the character or a vehicle queries the next tick.
     if(islands.length){
@@ -1528,19 +1539,23 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   // follow the ordinary seed order. The remaining bits are the exact
   // complement, including isolated cells, for the ordered floods below.
   let cutRows=new Int32Array(4096);
-  function findMajority(b){
-    const {nx,ny,nz,layer,vox,occupied,indexCount,activeN}=b;
+  function findMajority(b,occupied=b.occupied){
+    const {nx,ny,nz,vox,indexCount,activeN}=b;
     if(nz>32||activeN<2048||nx*ny>activeN)return -1;
     const rows=nx*ny;
     if(cutRows.length<rows)cutRows=new Int32Array(rows);
     const bits=cutRows;
     bits.fill(0,0,rows);
-    let seed=-1,seedBit=0;
+    let seed=-1,seedBit=0,row=-nx,base=0,bit=0;
     for(let k=0;k<indexCount;k++){
       const i=occupied[k];if(!vox[i])continue;
-      const y=(i/layer)|0,z=((i-y*layer)/nx)|0,r=y*nx+i%nx;
-      bits[r]|=1<<z;
-      if(seed<0||k===(indexCount>>1)){seed=r;seedBit=1<<z;}
+      if(i>=row+nx){
+        const line=(i/nx)|0,y=(line/nz)|0;
+        row=line*nx;base=y*nx-row;bit=1<<(line-y*nz);
+      }
+      const r=base+i;
+      bits[r]|=bit;
+      if(seed<0||k===(indexCount>>1)){seed=r;seedBit=bit;}
     }
     if(seed<0)return -1;
     // Grow within a row, then propagate the reached Z coordinates to
@@ -1719,16 +1734,21 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     while(end&&!vox[end-1])end--;
     return end;
   }
-  function removeLargeSection(st,cells,x0,y0,z0,x1,y1,z1,upper){
+  function removeLargeSection(st,cells,x0,y0,z0,x1,y1,z1,slab,tag){
     // A tower leaving only its foundations is cheaper to account for
     // from the remaining material. Preserve designed strengths and timers.
     const vox=st.vox,tint=st.tint,dmg=st.dmg;
-    if(upper){
-      const offset=y0*st.layer;
-      vox.fill(0,offset);
-      if(tint)tint.fill(0,offset);
-      if(dmg)dmg.fill(0,offset);
-      st.occupiedEnd=offset;
+    if(slab>=0){
+      for(let i=y0*st.layer;i<slab;i++){
+        if(st.mark[i]!==tag)continue;
+        vox[i]=0;
+        if(tint)tint[i]=0;
+        if(dmg)dmg[i]=0;
+      }
+      vox.fill(0,slab);
+      if(tint)tint.fill(0,slab);
+      if(dmg)dmg.fill(0,slab);
+      st.occupiedEnd=slab;
     }else for(let k=0;k<cells.length;k++){
       const i=cells[k];vox[i]=0;
       if(tint)tint[i]=0;
@@ -1765,19 +1785,32 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     }
     return {minX,minY:(minI/layer)|0,minZ,maxX,maxY:(maxI/layer)|0,maxZ};
   }
-  // A complete upper storey can be copied and cleared in contiguous
-  // ranges. Prove that every cell staying behind is below the cut first.
-  function onlyBelow(st,cut,remaining){
-    for(let i=0;i<cut;i++)if(st.vox[i]&&--remaining===0)return true;
-    return remaining===0;
+  // On a full-width break a few anchored piers can extend above
+  // the lowest falling wall. Inspect only the shared courses. Once all
+  // retained cells are accounted for, the rest belongs to this section.
+  function slabStart(st,first,remaining,tag){
+    if(!remaining)return first;
+    for(let i=0;i<first;i++)if(st.vox[i]&&--remaining===0)return first;
+    if(tag){
+      const end=min(st.occupiedEnd,first+4*st.layer);
+      for(let i=first;i<end;i++)if(st.vox[i]&&st.mark[i]!==tag&&--remaining===0)return i+1;
+    }
+    return -1;
   }
-  function copyIsland(src,b,cells,minX,minY,minZ,whole,upper){
+  function copyIsland(src,b,cells,minX,minY,minZ,slab,tag){
     const {nx,nz,layer}=src,bx=b.nx,bz=b.nz,hasTint=!!src.tint,hasDmg=!!src.dmg;
-    if(upper||(whole&&b.count===src.count)){
+    if(slab>=0){
       const start=minY*layer,end=start+b.count;
-      b.vox.set(src.vox.subarray(start,end));
-      if(hasTint)b.tint.set(src.tint.subarray(start,end));
-      if(hasDmg)b.dmg.set(src.dmg.subarray(start,end));
+      for(let i=start;i<slab&&i<end;i++){
+        if(src.mark[i]!==tag)continue;
+        b.vox[i-start]=src.vox[i];
+        if(hasTint)b.tint[i-start]=src.tint[i];
+        if(hasDmg)b.dmg[i-start]=src.dmg[i];
+      }
+      if(slab>=end)return;
+      b.vox.set(src.vox.subarray(slab,end),slab-start);
+      if(hasTint)b.tint.set(src.tint.subarray(slab,end),slab-start);
+      if(hasDmg)b.dmg.set(src.dmg.subarray(slab,end),slab-start);
     }else if(nx===bx&&nz===bz){
       // A complete storey keeps the same strides even when a footing
       // or another island remains in the source.
@@ -1788,18 +1821,27 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
         if(hasTint)b.tint[j]=src.tint[i];
         if(hasDmg)b.dmg[j]=src.dmg[i];
       }
-    }else for(let k=0;k<cells.length;k++){
-      const i=cells[k];
-      const x=i%nx-minX,z=((i/nx)|0)%nz-minZ,y=((i/layer)|0)-minY;
-      const j=(y*bz+z)*bx+x;
-      b.vox[j]=src.vox[i];
-      if(hasTint)b.tint[j]=src.tint[i];
-      if(hasDmg)b.dmg[j]=src.dmg[i];
+    }else{
+      // A fracture group is already in lattice order. Translate a
+      // whole run with one offset. Floods can also revisit earlier rows.
+      let row=-nx,offset=0;
+      for(let k=0;k<cells.length;k++){
+        const i=cells[k];
+        if(i<row||i>=row+nx){
+          const line=(i/nx)|0,y=(line/nz)|0,z=line-y*nz;
+          row=line*nx;
+          offset=((y-minY)*bz+z-minZ)*bx-minX-row;
+        }
+        const j=i+offset;
+        b.vox[j]=src.vox[i];
+        if(hasTint)b.tint[j]=src.tint[i];
+        if(hasDmg)b.dmg[j]=src.dmg[i];
+      }
     }
   }
   /* Copy an island of voxels out of a body into a new dynamic body. Every
      voxel keeps its world pose; velocity is the parent's rigid motion. */
-  function releaseIsland(src,cells,context,connected=false){
+  function releaseIsland(src,cells,context,connected=false,tag=0){
     const count=cells.length;
     if(!count)return null;
     const {nx,nz,layer}=src;
@@ -1832,8 +1874,8 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     if(hasTint)b.tint=new Uint8Array(b.count);
     if(hasDmg)b.dmg=new Uint8Array(b.count);
     const large=src.isStatic&&count>=1024&&count>src.activeN*0.6;
-    const upper=large&&nx===bx&&nz===bz&&onlyBelow(src,minY*layer,src.activeN-count);
-    copyIsland(src,b,cells,minX,minY,minZ,whole,upper);
+    const slab=(large||whole)&&nx===bx&&nz===bz?slabStart(src,minY*layer,src.activeN-count,tag):-1;
+    copyIsland(src,b,cells,minX,minY,minZ,slab,tag);
     b.activeN=count;
     if(connected)b.connectedCells=count;
     // Burning timber keeps its burn age and spread timers as it falls.
@@ -1862,7 +1904,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     }
     const dustColor=src.isStatic&&count>600?dustColorFor(src,cells[0]):null;
     if(whole)emptyStaticGrid(src);
-    else if(large)removeLargeSection(src,cells,minX,minY,minZ,maxX,maxY,maxZ,upper);
+    else if(large)removeLargeSection(src,cells,minX,minY,minZ,maxX,maxY,maxZ,slab,tag);
     else if(!src.isStatic&&count>=1024){
       // A large moving section has no static collision or integrity grid.
       // Invalidate its render neighbourhood once for the entire cut.
@@ -2236,7 +2278,8 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   const dwx=new Float32Array(MAX_DEBRIS),dwy=new Float32Array(MAX_DEBRIS),dwz=new Float32Array(MAX_DEBRIS);
   const dsize=new Float32Array(MAX_DEBRIS),dlife=new Float32Array(MAX_DEBRIS),dage=new Float32Array(MAX_DEBRIS);
   const dstate=new Uint8Array(MAX_DEBRIS),dbounce=new Uint8Array(MAX_DEBRIS),dfresh=new Uint8Array(MAX_DEBRIS);
-  let debrisCount=0,debrisCursor=0,debrisDirty=true,debrisColorDirty=false;
+  let debrisCount=0,debrisCursor=0,debrisDirty=true;
+  let firstColor=MAX_DEBRIS,lastColor=-1;
   let restingChips=0,debrisStepped=false;
   function allocDebris(){
     if(debrisCount<MAX_DEBRIS)return debrisCount++;
@@ -2256,7 +2299,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     dwx[k]=(rand()-0.5)*14;dwy[k]=(rand()-0.5)*14;dwz[k]=(rand()-0.5)*14;
     dsize[k]=size;dlife[k]=life||(6+rand()*7);dage[k]=0;dstate[k]=1;dbounce[k]=0;dfresh[k]=1;
     debrisMesh.setColorAt(k,tmpColor.setRGB(r,g,b));
-    debrisColorDirty=true;
+    firstColor=min(firstColor,k);lastColor=max(lastColor,k);
     debrisDirty=true;
     return k;
   }
@@ -2367,31 +2410,42 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     const stepped=debrisStepped;debrisStepped=false;
     const M=debrisMesh.instanceMatrix.array;
     const C=debrisMesh.instanceColor?debrisMesh.instanceColor.array:null;
-    let n=0;
+    let n=0,first=MAX_DEBRIS,last=-1;
     for(let k=0;k<debrisCount;k++){
       const s=dstate[k];if(!s)continue;
       if(n!==k){
         moveDebrisSlot(k,n);
         M.copyWithin(n*16,k*16,k*16+16);
-        if(C){C.copyWithin(n*3,k*3,k*3+3);debrisColorDirty=true;}
+        first=min(first,n);last=n;
+        if(C){
+          C.copyWithin(n*3,k*3,k*3+3);
+          firstColor=min(firstColor,n);lastColor=max(lastColor,n);
+        }
       }
       // Between rigid steps a shot can add chips without moving any of
       // the other 4,499. Only their new slots need trigonometry.
-      if(dfresh[n]||(stepped&&(s===1||dage[n]>dlife[n]))){composeDebrisMatrix(n,M,n*16);dfresh[n]=0;}
+      if(dfresh[n]||(stepped&&(s===1||dage[n]>dlife[n]))){
+        composeDebrisMatrix(n,M,n*16);dfresh[n]=0;
+        first=min(first,n);last=n;
+      }
       n++;
     }
     debrisCount=n;
     debrisMesh.count=n;
-    if(n){
-      uploadInstances(debrisMesh.instanceMatrix,n);
-      if(debrisColorDirty)uploadInstances(debrisMesh.instanceColor,n);
-    }
-    debrisColorDirty=false;
+    uploadInstances(debrisMesh.instanceMatrix,first,last);
+    uploadInstances(debrisMesh.instanceColor,firstColor,min(n-1,lastColor));
+    firstColor=MAX_DEBRIS;lastColor=-1;
   }
-  function uploadInstances(attribute,count){
-    // The renderer resets updateRange after an upload. Multiple visual
-    // syncs without a draw may safely replace the entire live prefix.
-    attribute.updateRange.count=count*attribute.itemSize;
+  function uploadInstances(attribute,first,last){
+    if(last<first)return;
+    // Multiple ticks can precede a draw. Keep their union until Three
+    // resets the range on upload, including slots moved by compaction.
+    const range=attribute.updateRange,size=attribute.itemSize;
+    let start=first*size,end=(last+1)*size;
+    if(range.count>0){
+      start=min(start,range.offset);end=max(end,range.offset+range.count);
+    }
+    range.offset=start;range.count=end-start;
     attribute.needsUpdate=true;
   }
   function moveDebrisSlot(from,to){
@@ -2408,13 +2462,15 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
      Sprites: soft camera-facing quads for smoke and dust (alpha blended)
      and flames and sparks (additive). One instanced draw per blend mode. */
   const spriteVertex=`
+attribute vec4 spritePose;
+attribute float spriteAngle;
 attribute vec4 spriteColor;
 varying vec4 vSpriteColor;
 varying vec2 vSpriteUv;
 void main(){
-  vec3 center=vec3(instanceMatrix[3]);
-  float size=length(vec3(instanceMatrix[0]));
-  float angle=instanceMatrix[1][0];
+  vec3 center=spritePose.xyz;
+  float size=spritePose.w;
+  float angle=spriteAngle;
   vec4 mv=modelViewMatrix*vec4(center,1.0);
   float c=cos(angle),s=sin(angle);
   vec2 corner=vec2(position.x*c-position.y*s,position.x*s+position.y*c);
@@ -2437,18 +2493,21 @@ void main(){
   gl_FragColor=vec4(vSpriteColor.rgb*lit,a);
 }`;
   function createSpritePool(max,additive){
-    const geometry=new THREE.PlaneGeometry(1,1);
-    const colors=new THREE.InstancedBufferAttribute(new Float32Array(max*4),4);
-    colors.setUsage(THREE.DynamicDrawUsage);
-    geometry.setAttribute('spriteColor',colors);
+    // A billboard has five pose values. Stream those and RGBA in one
+    // buffer, without the eleven constant entries of an instance matrix.
+    const geometry=new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(1,1));
+    const stream=new THREE.InstancedInterleavedBuffer(new Float32Array(max*9),9);
+    stream.setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute('spritePose',new THREE.InterleavedBufferAttribute(stream,4,0));
+    geometry.setAttribute('spriteAngle',new THREE.InterleavedBufferAttribute(stream,1,4));
+    geometry.setAttribute('spriteColor',new THREE.InterleavedBufferAttribute(stream,4,5));
     const material=new THREE.ShaderMaterial({vertexShader:spriteVertex,fragmentShader:spriteFragment,
       uniforms:{shadeTop:{value:additive?0:1}},
       transparent:true,depthWrite:false,blending:additive?THREE.AdditiveBlending:THREE.NormalBlending});
-    const mesh=new THREE.InstancedMesh(geometry,material,max);
-    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    mesh.frustumCulled=false;mesh.raycast=noop;mesh.count=0;mesh.renderOrder=3;
+    const mesh=new THREE.Mesh(geometry,material);
+    mesh.frustumCulled=false;mesh.raycast=noop;geometry.instanceCount=0;mesh.renderOrder=3;
     scene.add(mesh);
-    return {max,mesh,colors,count:0,
+    return {max,mesh,stream,count:0,
       px:new Float32Array(max),py:new Float32Array(max),pz:new Float32Array(max),
       vx:new Float32Array(max),vy:new Float32Array(max),vz:new Float32Array(max),
       size:new Float32Array(max),grow:new Float32Array(max),life:new Float32Array(max),
@@ -2505,7 +2564,7 @@ void main(){
     }
   }
   function refreshSprites(pool){
-    const m=pool.mesh.instanceMatrix.array,c=pool.colors.array;
+    const m=pool.stream.array;
     let n=0;
     for(let k=0;k<pool.count;k++){
       const age=pool.age[k],life=pool.life[k];
@@ -2513,19 +2572,16 @@ void main(){
       const t=age/life;
       /* Fade in quickly, out slowly. */
       const fade=min(1,t*8)*(1-t)*(1-t*0.35);
-      const o=n*16;
-      m[o]=pool.size[k];m[o+1]=0;m[o+2]=0;m[o+3]=0;
-      m[o+4]=pool.angle[k];m[o+5]=1;m[o+6]=0;m[o+7]=0;
-      m[o+8]=0;m[o+9]=0;m[o+10]=1;m[o+11]=0;
-      m[o+12]=pool.px[k];m[o+13]=pool.py[k];m[o+14]=pool.pz[k];m[o+15]=1;
-      const ci=n*4;
-      c[ci]=pool.r[k];c[ci+1]=pool.g[k];c[ci+2]=pool.b[k];c[ci+3]=pool.alpha[k]*fade;
+      const o=n*9;
+      m[o]=pool.px[k];m[o+1]=pool.py[k];m[o+2]=pool.pz[k];
+      m[o+3]=pool.size[k];m[o+4]=pool.angle[k];
+      m[o+5]=pool.r[k];m[o+6]=pool.g[k];m[o+7]=pool.b[k];m[o+8]=pool.alpha[k]*fade;
       n++;
     }
-    pool.mesh.count=n;
+    pool.mesh.geometry.instanceCount=n;
     if(n){
-      uploadInstances(pool.mesh.instanceMatrix,n);
-      uploadInstances(pool.colors,n);
+      pool.stream.updateRange.count=n*9;
+      pool.stream.needsUpdate=true;
     }else pool.count=0;
     /* Compact dead sprites occasionally so the scan stays short. */
     if(pool.count>64&&n<pool.count*0.5)compactSprites(pool);
@@ -3306,8 +3362,8 @@ void main(){
     if(n<=fractureCells.length)return;
     fractureLabels=new Uint8Array(n);fractureCells=new Int32Array(n);
   }
-  function nearestSolid(b,point){
-    const {vs,nx,nz,layer,occupied,indexCount}=b;
+  function nearestSolid(b,point,occupied=b.occupied){
+    const {vs,nx,nz,layer,indexCount}=b;
     let nearest=occupied[0],nd=Infinity;
     for(let j=0;j<indexCount;j++){
       const i=occupied[j];
@@ -3409,13 +3465,19 @@ void main(){
   let crushDepth=new Float64Array(4096);
   let crushMin=0;
   function projectLayers(b,indices,count,lnx,lny,lnz){
-    const {nx:bnx,nz:bnz,vox,layer,vs}=b;
+    const {nx:bnx,nz:bnz,vox,vs}=b;
     let lo=Infinity,hi=-Infinity;
-
     if(crushDepth.length<vox.length)crushDepth=new Float64Array(vox.length);
+    // Cells are ordered by X within each row. Cache its Y and Z
+    // projections without changing the order of the floating point sum.
+    let row=-bnx,dy=0,dz=0;
     for(let k=0;k<count;k++){
       const i=indices[k];
-      const p=crushDepth[i]=((i%bnx)+0.5)*lnx+(((i/layer)|0)+0.5)*lny+((((i/bnx)|0)%bnz)+0.5)*lnz;
+      if(i>=row+bnx){
+        const line=(i/bnx)|0,y=(line/bnz)|0;
+        row=line*bnx;dy=(y+0.5)*lny;dz=(line-y*bnz+0.5)*lnz;
+      }
+      const p=crushDepth[i]=(i-row+0.5)*lnx+dy+dz;
       if(p<lo)lo=p;if(p>hi)hi=p;
     }
     const bins=max(1,Math.ceil(hi-lo)+1);
@@ -3669,9 +3731,15 @@ void main(){
     reserveCorners(cornerCount);
     cornerMask.fill(0,0,cornerCount);
     const row=cx1,plane=cx1*cy1,indices=b.occupied;
+    let first=-nx,y=0,z=0,corner=0;
     for(let k=0;k<b.indexCount;k++){
-      const i=indices[k],x=i%nx,y=(i/layer)|0,z=((i/nx)|0)%nz;
-      const c=(z*cy1+y)*cx1+x;
+      const i=indices[k];
+      if(i>=first+nx){
+        const line=(i/nx)|0;
+        first=line*nx;y=(line/nz)|0;z=line-y*nz;
+        corner=(z*cy1+y)*cx1;
+      }
+      const x=i-first,c=corner+x;
       if(!x||!vox[i-1])markFace(c,row,plane,1);
       if(x===nx-1||!vox[i+1])markFace(c+1,row,plane,2);
       if(!y||!vox[i-layer])markFace(c,1,plane,4);
@@ -4974,6 +5042,13 @@ void main(){
     ensureMark(st);
     collectConnected(st,indices[0],nextMarkEpoch(),0,true);
     collectConnected(st,indices[0],nextMarkEpoch(),0,false);
+    // These run for the first time on a whole falling storey. Use
+    // the same lattice-ordered cells and scratch arrays at cook time.
+    findMajority(st,indices);
+    accumulateMass(st.vox,indices,n,st.nx,st.ny,st.nz,st.vs);
+    const cells=indices.subarray(0,n);
+    islandBounds(st,cells);
+    nearestSolid(st,st.com,indices);
     projectLayers(st,indices,n,0,1,0);
     for(let k=0;k<4;k++){
       const i=indices[(k*n/4)|0];
