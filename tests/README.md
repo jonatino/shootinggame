@@ -67,6 +67,12 @@ GPU completion and display pacing can add more time. Use the real-time
 run to check actual frame intervals. When comparing builds, check the shot
 count, simulated time and final state as well as the timing percentiles.
 
+The guarded `browser-voxel-draws.test.cjs` compares individual and grouped
+draws in the same WebGL render target. It checks moving surfaces, actor
+pivots, a fresh cut, visibility changes and shadows, allowing one level of
+rounding per color channel. It also checks that the grouped path reduces
+draw calls. WebGL1 uses individual draws.
+
 ## Scenario rules
 
 1. Use the CPU harness unless the behavior fundamentally belongs to WebGL, the
@@ -181,6 +187,9 @@ contact forces alone.
     damage
 - **Release and presentation** (`voxel-release.test.cjs`)
   - detached walls keeping their meshes, with correct cut faces at chunk seams
+  - reuse of clean surfaces after a second cut on an offset, moving grid
+  - matching contact impulses and poses with and without early contact
+    preparation, including intervening velocity changes and voxel edits
   - immediate collider removal and wake-up when a supporting slab falls
   - rubble sleeping through a hollow frame passing around it
   - burning timber keeping its fire and newly detached pieces taking one blast impulse

@@ -226,14 +226,21 @@ root.createVoxelDestructionEngine=function createVoxelDestructionEngine(options)
   // static grids and edited slabs can use the same hot numeric loop.
   const moments={};
   function accumulateMass(vox,indices,count,nx,ny,nz,vs){
-    const vol=vs*vs*vs,layer=nx*nz;
+    const vol=vs*vs*vs;
     let mass=0,cx=0,cy=0,cz=0;
     let x0=nx,y0=ny,z0=nz,x1=0,y1=0,z1=0;
     let sxx=0,syy=0,szz=0,sxy=0,sxz=0,syz=0,self=0;
+    // occupiedCells is in increasing lattice order. Reuse a row's
+    // coordinates while preserving the exact order of moment sums.
+    let row=-nx,gy=0,gz=0;
     for(let k=0;k<count;k++){
       const i=indices[k],p=vox[i];
       const m=kindDensity[palKind[p]]*vol;
-      const gx=i%nx,gz=((i/nx)|0)%nz,gy=(i/layer)|0;
+      if(i>=row+nx){
+        const line=(i/nx)|0;
+        row=line*nx;gy=(line/nz)|0;gz=line-gy*nz;
+      }
+      const gx=i-row;
       if(gx<x0)x0=gx;if(gx>x1)x1=gx;
       if(gy<y0)y0=gy;if(gy>y1)y1=gy;
       if(gz<z0)z0=gz;if(gz>z1)z1=gz;
@@ -511,15 +518,28 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     const y0=max(0,lo[1]-1),y1=min(b.ny,hi[1]+1);
     const z0=max(0,lo[2]-1),z1=min(b.nz,hi[2]+1);
     const vox=b.vox,tint=b.tint;
+    let lx=hi[0],ly=hi[1],lz=hi[2],hx=lo[0],hy=lo[1],hz=lo[2];
     for(let y=y0;y<y1;y++)for(let z=z0;z<z1;z++){
       let src=(y*b.nz+z)*b.nx+x0;
       let dst=((y-lo[1]+1)*PAD+z-lo[2]+1)*PAD+x0-lo[0]+1;
+      const inside=y>=lo[1]&&y<hi[1]&&z>=lo[2]&&z<hi[2];
       for(let x=x0;x<x1;x++,src++,dst++){
         const p=vox[src];if(!p)continue;
         meshCells[dst]=p|(tint?tint[src]<<8:0);
         opaque[dst]=palKind[p]===KIND.GLASS?0:1;
+        if(inside&&x>=lo[0]&&x<hi[0]){
+          lx=min(lx,x);hx=max(hx,x+1);
+          ly=min(ly,y);hy=max(hy,y+1);
+          lz=min(lz,z);hz=max(hz,z+1);
+        }
       }
     }
+    // Fracture leaves thin, sparse surfaces. Trim all six face scans,
+    // keeping the full halo in place for occlusion and seam lighting.
+    if(lx>=hx)return -1;
+    const first=((ly-lo[1]+1)*PAD+lz-lo[2]+1)*PAD+lx-lo[0]+1;
+    lo[0]=lx;lo[1]=ly;lo[2]=lz;hi[0]=hx;hi[1]=hy;hi[2]=hz;
+    return first;
   }
   /* Greedy mesh one chunk, merging faces with identical palette, tint and
      ambient-occlusion corners. Faces between voxels of the same body are
@@ -529,7 +549,8 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     const start=[cx*RENDER_CHUNK-b.rx,cy*RENDER_CHUNK-b.ry,cz*RENDER_CHUNK-b.rz];
     const lo=[max(0,start[0]),max(0,start[1]),max(0,start[2])];
     const hi=[min(b.nx,start[0]+RENDER_CHUNK),min(b.ny,start[1]+RENDER_CHUNK),min(b.nz,start[2]+RENDER_CHUNK)];
-    stageChunk(b,lo,hi);
+    const base=stageChunk(b,lo,hi);
+    if(base<0)return;
     const ox=b.ox,oy=b.oy,oz=b.oz;
     for(let axis=0;axis<3;axis++){
       const u=(axis+1)%3,v=(axis+2)%3;
@@ -538,7 +559,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       for(let sign=-1;sign<=1;sign+=2){
         const delta=sd*sign;
         for(let d=lo[axis];d<hi[axis];d++){
-          const first=PAD*PAD+PAD+1+(d-lo[axis])*sd;
+          const first=base+(d-lo[axis])*sd;
           let any=false;
           maskKeys.fill(0,0,du*dv);
           for(let j=0;j<dv;j++)for(let i=0;i<du;i++){
@@ -1537,25 +1558,25 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   // Preserve depth-first edit order and breadth-first fracture order so
   // equal-sized pieces and tiny chips keep their deterministic identities.
   function collectConnected(b,seed,epoch,used,depthFirst){
-    const {vox,mark,nx,nz,ny,layer}=b;
+    const {vox,mark,nx,count,layer}=b;
     let head=0,tail=1;
     splitStack[0]=seed;mark[seed]=epoch;
     while(head<tail){
       const i=splitStack[depthFirst?--tail:head++];
       componentCells[used++]=i;
-      const x=i%nx,z=((i/nx)|0)%nz,y=(i/layer)|0;
+      const x=i%nx,plane=i%layer;
       let j=i-1;
       if(x&&vox[j]&&mark[j]!==epoch){mark[j]=epoch;splitStack[tail++]=j;}
       j=i+1;
       if(x+1<nx&&vox[j]&&mark[j]!==epoch){mark[j]=epoch;splitStack[tail++]=j;}
       j=i-nx;
-      if(z&&vox[j]&&mark[j]!==epoch){mark[j]=epoch;splitStack[tail++]=j;}
+      if(plane>=nx&&vox[j]&&mark[j]!==epoch){mark[j]=epoch;splitStack[tail++]=j;}
       j=i+nx;
-      if(z+1<nz&&vox[j]&&mark[j]!==epoch){mark[j]=epoch;splitStack[tail++]=j;}
+      if(plane+nx<layer&&vox[j]&&mark[j]!==epoch){mark[j]=epoch;splitStack[tail++]=j;}
       j=i-layer;
-      if(y&&vox[j]&&mark[j]!==epoch){mark[j]=epoch;splitStack[tail++]=j;}
+      if(i>=layer&&vox[j]&&mark[j]!==epoch){mark[j]=epoch;splitStack[tail++]=j;}
       j=i+layer;
-      if(y+1<ny&&vox[j]&&mark[j]!==epoch){mark[j]=epoch;splitStack[tail++]=j;}
+      if(i+layer<count&&vox[j]&&mark[j]!==epoch){mark[j]=epoch;splitStack[tail++]=j;}
     }
     return used;
   }
@@ -1565,7 +1586,10 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   // newly exposed surfaces and shadows must be rebuilt on both bodies.
   function transferRenderChunks(src,b,dirty){
     const size=RENDER_CHUNK,movedBatches=[];
-    const dx=(b.ox/size)|0,dy=(b.oy/size)|0,dz=(b.oz/size)|0;
+    // A falling piece can fracture again. Index its parent's chunk grid
+    // relative to that grid's first boundary in the original lattice.
+    const dx=((b.ox-src.ox+src.rx)/size)|0,dy=((b.oy-src.oy+src.ry)/size)|0;
+    const dz=((b.oz-src.oz+src.rz)/size)|0;
     for(let ci=0;ci<b.renderChunks.length;ci++){
       const x=dx+ci%b.rcx,y=dy+((ci/(b.rcx*b.rcz))|0),z=dz+(((ci/b.rcx)|0)%b.rcz);
       const si=(y*src.rcz+z)*src.rcx+x;
@@ -1589,16 +1613,18 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     for(const batch of movedBatches){
       if(batch.moved!==batch.parts.length)unpackBatch(batch);
       else{
+        batch.moved=0;
         batch.mesh.material=voxelMaterial;
         b.inner.add(batch.mesh);
       }
     }
   }
   function hasVoxelsAroundChunk(b,cx,cy,cz){
-    const s=RENDER_CHUNK,x0=max(0,cx*s-1),x1=min(b.nx,(cx+1)*s+1);
-    const y1=min(b.ny,(cy+1)*s+1),z1=min(b.nz,(cz+1)*s+1);
-    if(max(0,cy*s-1)*b.layer>=b.occupiedEnd)return false;
-    for(let y=max(0,cy*s-1);y<y1;y++)for(let z=max(0,cz*s-1);z<z1;z++){
+    const s=RENDER_CHUNK,x0=max(0,cx*s-b.rx-1),x1=min(b.nx,(cx+1)*s-b.rx+1);
+    const y0=max(0,cy*s-b.ry-1),y1=min(b.ny,(cy+1)*s-b.ry+1);
+    const z0=max(0,cz*s-b.rz-1),z1=min(b.nz,(cz+1)*s-b.rz+1);
+    if(y0*b.layer>=b.occupiedEnd)return false;
+    for(let y=y0;y<y1;y++)for(let z=z0;z<z1;z++){
       let i=(y*b.nz+z)*b.nx+x0;
       for(let x=x0;x<x1;x++)if(b.vox[i++])return true;
     }
@@ -1715,7 +1741,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     b.materialKind=src.materialKind;b.dObj=src.dObj;
     if(src.explosive)b.explosive=src.explosive;
     b.fractureCooldown=0;
-    b.alignChunks=src.isStatic&&(whole||count>=1024);
+    b.alignChunks=whole||((src.isStatic||src.alignChunks)&&count>=1024);
     const dirty=b.alignChunks?src.renderDirtyFlags.slice():null;
     const hasTint=!!src.tint,hasDmg=!!src.dmg;
     if(hasTint)b.tint=new Uint8Array(b.count);
@@ -1751,7 +1777,18 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     if(whole)emptyStaticGrid(src);
     else if(src.isStatic&&count>=1024&&count>src.activeN*0.6)
       removeLargeSection(src,cells,minX,minY,minZ,maxX,maxY,maxZ);
-    else for(let k=0;k<count;k++)detachVoxelSilently(src,cells[k]);
+    else if(!src.isStatic&&count>=1024){
+      // A large moving section has no static collision or integrity grid.
+      // Invalidate its render neighbourhood once for the entire cut.
+      const {vox,tint,dmg}=src;
+      for(let k=0;k<count;k++){
+        const i=cells[k];vox[i]=0;
+        if(tint)tint[i]=0;
+        if(dmg)dmg[i]=0;
+      }
+      src.activeN-=count;src.damaged=src.massDirty=src.pointsDirty=true;
+      markRenderBox(src,minX,minY,minZ,maxX,maxY,maxZ);
+    }else for(let k=0;k<count;k++)detachVoxelSilently(src,cells[k]);
     if(src.isStatic)seedTopple(b,src,bx,by,bz);
     if(src.isStatic&&count>600&&!src.propRelease){
       tmpA.set(b.pos.x,src.origin.y+minY*vs,b.pos.z);
@@ -3628,7 +3665,7 @@ void main(){
   }
   const chosen=new Int32Array(MAX_MANIFOLD_POINTS+2);
   let reduceDist=new Float64Array(2048);
-  const contacts=[];let contactCount=0;
+  let contacts=[],contactCount=0;
   function allocContact(){
     let c=contacts[contactCount];
     if(!c){c={a:null,b:null,ext:null,sb:null,si:-1,px:0,py:0,pz:0,nx:0,ny:0,nz:0,depth:0,vn:0,
@@ -3756,7 +3793,7 @@ void main(){
   /* Ground and static-world contacts for one body. */
   const staticNear=[];
   function generateStaticContacts(a){
-    const v=a.vel,w=a.angVel,px=a.pos.x,py=a.pos.y,pz=a.pos.z;
+    const v=a.motion.vel,w=a.motion.angVel,px=a.pos.x,py=a.pos.y,pz=a.pos.z;
     const nearGround=a.minY<groundY+0.02;
     staticBodiesOverlapping(a.minX-0.02,a.minY-0.02,a.minZ-0.02,a.maxX+0.02,a.maxY+0.02,a.maxZ+0.02,staticNear);
     let nearCount=0;
@@ -3799,8 +3836,7 @@ void main(){
   }
   /* Distinct static voxels a body bears on this step (for crushing). */
   function noteSupport(a,st,index){
-    let list=a.supportList;
-    if(!list||a.supportStamp!==physicsStamp){list=a.supportList=a.supportList||[];list.length=0;a.supportStamp=physicsStamp;}
+    const list=a.motion.supports;
     if(list.length>=192)return;
     for(let k=0;k<list.length;k+=2)if(list[k]===st&&list[k+1]===index)return;
     list.push(st,index);
@@ -3901,8 +3937,8 @@ void main(){
       if(P.pointQueries>=2)runs=P.pointRuns;
     }
     const R=G.R,gx=G.pos.x,gy=G.pos.y,gz=G.pos.z,com=G.com,vs=G.vs;
-    const vP=P.vel,wP=P.angVel,vG=G.vel,wG=G.angVel;
-    const pS=P.sleeping,gS=G.sleeping;
+    const vP=P.motion.vel,wP=P.motion.angVel,vG=G.motion.vel,wG=G.motion.angVel;
+    const pS=P.motion.sleeping,gS=G.motion.sleeping;
     const minX=G.minX,maxX=G.maxX,minY=G.minY,maxY=G.maxY,minZ=G.minZ,maxZ=G.maxZ;
     let found=0;
     for(let k=0;k<n;k++){
@@ -4165,7 +4201,7 @@ void main(){
   /* ---------------------------------------------------------------------
      Simulation step. */
   let physicsStamp=0,physicsAccumulator=0;
-  const awakeList=[],broadList=[];
+  const broadList=[];
   const impacts=[];
   function wakeBody(b){
     if(!b||b.isStatic||b.removed)return;
@@ -4179,12 +4215,37 @@ void main(){
       wakeBody(b);
     }
   }
-  function integrateVelocities(b,dt){
-    b.vel.y-=GRAVITY*dt;
-    (b.preVel||(b.preVel=new THREE.Vector3())).copy(b.vel);
-    const ld=Math.exp(-0.015*dt),ad=Math.exp(-0.12*dt);
-    b.vel.multiplyScalar(ld);b.angVel.multiplyScalar(ad);
-    clampBodySpeed(b,MAX_LINEAR_SPEED,MAX_ANGULAR_SPEED);
+  // Detect contacts against projected velocities. Sleep transitions,
+  // support lists and impulses only become live on the fixed step.
+  function projectMotion(b,dt){
+    const m=b.motion||(b.motion={
+      pos:new THREE.Vector3(),q:new THREE.Quaternion(),
+      initialV:new THREE.Vector3(),initialW:new THREE.Vector3(),
+      vel:new THREE.Vector3(),angVel:new THREE.Vector3(),supports:[]
+    });
+    m.pos.copy(b.pos);m.q.copy(b.q);
+    m.initialV.copy(b.vel);m.initialW.copy(b.angVel);
+    m.stamp=b.transformStamp;m.cells=b.activeN;m.quiet=b.quiet;
+    m.asleep=m.sleeping=b.sleeping;m.supports.length=0;
+    m.vel.copy(b.vel);m.angVel.copy(b.angVel);
+    if(!b.sleeping){
+      m.vel.y-=GRAVITY*dt;
+      m.vel.multiplyScalar(Math.exp(-0.015*dt));m.angVel.multiplyScalar(Math.exp(-0.12*dt));
+      clampBodySpeed(m,MAX_LINEAR_SPEED,MAX_ANGULAR_SPEED);
+    }
+  }
+  function commitMotion(b,dt){
+    const m=b.motion;
+    if(!m.asleep){
+      const pre=b.preVel||(b.preVel=new THREE.Vector3());
+      pre.copy(b.vel);pre.y-=GRAVITY*dt;
+      b.vel.copy(m.vel);b.angVel.copy(m.angVel);b.contactCount=0;
+    }else if(!m.sleeping)wakeBody(b);
+    if(m.supports.length){
+      const previous=b.supportList;
+      b.supportList=m.supports;b.supportStamp=physicsStamp;
+      m.supports=previous||[];
+    }
   }
   const sweepLead=new Int32Array(24),sweepScore=new Float64Array(24),sweepCandidates=[];
   function integratePositions(b,dt){
@@ -4248,17 +4309,73 @@ void main(){
       }
     }
   }
+  function detectVoxelContacts(dt){
+    contactCount=0;broadList.length=0;
+    for(const b of dynamicBodies){
+      if(b.removed)continue;
+      projectMotion(b,dt);b.motion.order=broadList.length;broadList.push(b);
+      if(!b.sleeping)generateStaticContacts(b);
+    }
+    /* Broadphase over all bodies sorted by min X. */
+    broadList.sort((p,q)=>p.minX-q.minX);
+    for(let i=0;i<broadList.length;i++){
+      const a=broadList[i];
+      for(let j=i+1;j<broadList.length;j++){
+        const b=broadList[j];
+        if(b.minX>a.maxX+0.02)break;
+        if(a.motion.sleeping&&b.motion.sleeping)continue;
+        if(a.maxY<b.minY-0.02||a.minY>b.maxY+0.02||a.maxZ<b.minZ-0.02||a.minZ>b.maxZ+0.02)continue;
+        // A moving hollow shell can overlap hundreds of unrelated sleepers.
+        // Wake only on a voxel contact, before computing effective masses.
+        const before=contactCount;
+        if(a.motion.sleeping)generatePairContacts(b,a);
+        else generatePairContacts(a,b);
+        if(contactCount>before){
+          if(a.motion.sleeping&&!b.quiet)a.motion.sleeping=false;
+          else if(b.motion.sleeping&&!a.quiet)b.motion.sleeping=false;
+        }
+      }
+    }
+  }
+  // The interpolation frame can do the expensive voxel pair search.
+  // Double-buffer the contact lists so stats and callers continue to see
+  // the last completed step. All external contacts are still built live.
+  let pendingContacts=[],pendingCount=0,pendingRevision=0,pendingStructures=0;
+  function stageContacts(){
+    const live=contacts,liveCount=contactCount;
+    contacts=pendingContacts;
+    try{
+      detectVoxelContacts(PHYSICS_STEP);
+      pendingCount=contactCount;
+      pendingRevision=topologyRevision;pendingStructures=structures.length;
+    }finally{
+      contacts=live;contactCount=liveCount;
+    }
+  }
+  function contactsCurrent(){
+    if(pendingRevision!==topologyRevision||pendingStructures!==structures.length||
+       broadList.length!==dynamicBodies.length)return false;
+    for(let i=0;i<dynamicBodies.length;i++){
+      const b=dynamicBodies[i],m=b.motion;
+      if(!m||m.order!==i||b.removed||m.stamp!==b.transformStamp||m.cells!==b.activeN||
+         m.asleep!==b.sleeping||m.quiet!==b.quiet||!m.pos.equals(b.pos)||!m.q.equals(b.q)||
+         !m.initialV.equals(b.vel)||!m.initialW.equals(b.angVel))return false;
+    }
+    return true;
+  }
   function physicsStep(dt){
     physicsStamp++;
-    contactCount=0;
-    awakeList.length=0;broadList.length=0;
     for(const b of dynamicBodies){
       if(b.removed)continue;
       if(b.massDirty)computeMassProperties(b);
       if(b.pointsDirty)buildBodyPoints(b);
-      broadList.push(b);
-      if(!b.sleeping){awakeList.push(b);integrateVelocities(b,dt);b.contactCount=0;}
     }
+    if(pendingRevision&&contactsCurrent()){
+      const previous=contacts;
+      contacts=pendingContacts;pendingContacts=previous;contactCount=pendingCount;
+    }else detectVoxelContacts(dt);
+    pendingRevision=0;
+    for(const b of broadList)commitMotion(b,dt);
     /* External bodies (vehicles, legacy fragments) that can touch voxels. */
     const externals=[];
     const ext=getExternalDynamicBodies()||[];
@@ -4270,27 +4387,6 @@ void main(){
     for(let i=0;i<settled.length;i++){
       const ad=externalAdapter(settled[i],true);
       if(ad)externals.push(ad);
-    }
-    for(const a of awakeList)generateStaticContacts(a);
-    /* Broadphase over all bodies sorted by min X. */
-    broadList.sort((p,q)=>p.minX-q.minX);
-    for(let i=0;i<broadList.length;i++){
-      const a=broadList[i];
-      for(let j=i+1;j<broadList.length;j++){
-        const b=broadList[j];
-        if(b.minX>a.maxX+0.02)break;
-        if(a.sleeping&&b.sleeping)continue;
-        if(a.maxY<b.minY-0.02||a.minY>b.maxY+0.02||a.maxZ<b.minZ-0.02||a.minZ>b.maxZ+0.02)continue;
-        // A moving hollow shell can overlap hundreds of unrelated sleepers.
-        // Wake only on a voxel contact, before computing effective masses.
-        const before=contactCount;
-        if(a.sleeping)generatePairContacts(b,a);
-        else generatePairContacts(a,b);
-        if(contactCount>before){
-          if(a.sleeping&&!b.quiet)wakeBody(a);
-          else if(b.sleeping&&!a.quiet)wakeBody(b);
-        }
-      }
     }
     for(const e of externals){
       for(const a of broadList){
@@ -4754,11 +4850,15 @@ void main(){
     if(betweenSteps&&frameStart!==undefined){
       // Leave room in the 8.33 ms presentation interval for both draws.
       const deadline=frameStart+4;
+      let ready=true;
       for(const b of dynamicBodies){
-        if(b.removed||b.massDirty||!b.pointsDirty)continue;
-        if(clockNow()>=deadline)break;
+        if(b.removed)continue;
+        if(b.massDirty){ready=false;break;}
+        if(!b.pointsDirty)continue;
+        if(clockNow()>=deadline){ready=false;break;}
         buildBodyPoints(b);
       }
+      if(ready&&!pendingRevision&&contactCount>=64&&clockNow()<deadline)stageContacts();
     }
     refreshDebrisInstances();
     refreshSprites(smokePool);refreshSprites(glowPool);

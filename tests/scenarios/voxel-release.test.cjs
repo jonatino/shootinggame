@@ -391,3 +391,95 @@ test('damage after an interpolation frame invalidates the prepared contact sampl
   assert.ok(!lazy.ready&&prepared.ready&&prepared.invalidated&&prepared.points.length>0);
   assert.deepEqual({...lazy,ready:true},prepared);
 });
+
+test('preparing contacts preserves the live solve and rejects intervening impulses and cuts',()=>{
+  function replay(stage){
+    const runtime=createVoxelRuntime({seed:8123});
+    return runtime.json(`(()=>{
+      const floor=staticBlock(0,0.25,0,4,0.5,4);
+      const a=dropBlock(0,1.3,0,1,1,1),b=dropBlock(0.1,2.6,0,1,1,1);
+      step(0.35);
+      const probe=subject.__probe;
+      const state=()=>({contacts:probe.contacts(),bodies:subject.chunks.map(m=>
+        [m.pos.toArray(),m.vel.toArray(),m.q.toArray(),m.angVel.toArray(),m.sleeping,m.contactCount])});
+      const states=[],invalidated=[];
+      for(let i=0;i<40;i++){
+        const before=JSON.stringify(state());
+        if(${stage}){
+          probe.stageContacts();
+          if(!probe.contactsCurrent()||JSON.stringify(state())!==before)throw Error('staging changed the previous step');
+        }
+        if(i===3)b.vel.x+=1.5;
+        if(i===5)a.angVel.z+=0.4;
+        if(i===8)subject.carveSphere(new THREE.Vector3(0.125,0.375,0.125),0.15,{only:floor,power:1.2,noise:0});
+        if(i===12)subject.carveSphere(b.pos,0.3,{only:b,power:1.2,noise:0});
+        if(${stage}&&!probe.contactsCurrent())invalidated.push(i);
+        subject.update(1/60);
+        states.push(state());
+      }
+      return {states,invalidated};
+    })()`);
+  }
+  const baseline=replay(false),staged=replay(true);
+  assert.ok(baseline.states.some(s=>s.contacts.length>0));
+  assert.deepEqual(staged.invalidated,[3,5,8,12]);
+  assert.deepEqual(staged.states,baseline.states);
+});
+
+test('a second fracture reuses aligned surfaces on a moving grid with a nonzero origin',()=>{
+  const runtime=createVoxelRuntime({seed:8124});
+  const result=runtime.json(`(()=>{
+    const brick=subject.material('brick',0x994433);
+    // The floating wall has margins in its source grid and a one-cell bridge.
+    const b=dropBlock(0,9,0,30,6.5,0.25,{materialAt:(lx,ly,lz,x,y)=>
+      x>=19&&y>=2&&(x!==67||y===10)?brick:0});
+    subject.syncVisuals();
+    const original=new Set(b.renderChunks.filter(e=>e&&e.opaque).map(e=>e.opaque));
+    const p=new THREE.Vector3(67.5-b.ox,10.5-b.oy,0.5).multiplyScalar(b.vs)
+      .sub(b.com).applyQuaternion(b.q).add(b.pos);
+    subject.carveSphere(p,0.08,{only:b,power:1.2,noise:0});
+    subject.syncVisuals();subject.prepareDraws();
+    const pieces=subject.chunks.map(piece=>{
+      let reused=0,area=0;
+      for(const e of piece.renderChunks){
+        if(!e||!e.opaque)continue;
+        if(original.has(e.opaque))reused++;
+        const g=e.opaque.geometry,p=g.attributes.position,indices=g.index.array;
+        const a=new THREE.Vector3(),c=new THREE.Vector3(),d=new THREE.Vector3();
+        for(let i=0;i<g.index.count;i+=3){
+          a.fromBufferAttribute(p,indices[i]);
+          c.fromBufferAttribute(p,indices[i+1]).sub(a);
+          d.fromBufferAttribute(p,indices[i+2]).sub(a);
+          area+=c.cross(d).length()/2;
+        }
+      }
+      return {cells:piece.activeN,reused,area,visible:piece.inner.children.length};
+    });
+    return {origin:[b.ox,b.oy],pieces};
+  })()`);
+  assert.deepEqual(result.origin,[19,2]);
+  assert.equal(result.pieces.length,2);
+  for(const [i,width] of [52,48].entries()){
+    const p=result.pieces[i];
+    assert.equal(p.cells,width*24);
+    assert.equal(p.area,2*(width*24+width+24));
+    assert.ok(p.reused>0&&p.visible>0);
+  }
+});
+
+test('a crowded interpolation frame stages the next solve only when it has time',()=>{
+  const runtime=createVoxelRuntime({seed:8125});
+  const result=runtime.json(`(()=>{
+    for(let x=0;x<24;x++)staticBlock(2*x,1.5,0,1,1,1,{anchorBase:false});
+    for(let i=0;i<45&&subject.stats().contacts<64;i++)subject.update(1/60);
+    const probe=subject.__probe;
+    subject.update(1/120,true);
+    subject.syncVisuals(performance.now()-10);
+    const late=probe.contactsCurrent();
+    subject.syncVisuals(performance.now());
+    const ready=probe.contactsCurrent();
+    subject.update(1/120);
+    return {late,ready,afterSolve:probe.contactsCurrent()};
+  })()`);
+  assert.deepEqual(result,{late:false,ready:true,afterSolve:false});
+});

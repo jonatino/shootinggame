@@ -19,6 +19,7 @@ function createVoxelRuntime({seed,allowSleep=true}={}){
   if(!source.includes(api))throw new Error('Engine API anchor moved; update the test probe.');
   source=source.replace(api,api+`,
     __probe:{
+      stageContacts,contactsCurrent,
       contacts:()=>contacts.slice(0,contactCount).map(c=>({a:c.a.id,b:c.b?c.b.id:0,
         n:[c.nx,c.ny,c.nz],depth:c.depth,jn:c.jn})),
       solveIntegrity,designIntegrity,kindOf:(b,i)=>palKind[b.vox[i]],

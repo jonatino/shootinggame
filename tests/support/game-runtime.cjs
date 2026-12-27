@@ -28,7 +28,8 @@ const fullScripts = [
   'js/actors.js',
   'js/vehicles.js',
   'js/military-vehicles.js',
-  'js/military-voxel-models.js'
+  'js/military-voxel-models.js',
+  'js/voxel-draws.js'
 ];
 
 const tinyWorldPrelude = String.raw`

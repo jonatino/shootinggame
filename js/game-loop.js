@@ -189,6 +189,8 @@ function casterInView(center,radius,planes,direction,range){
 }
 // Three normally walks the entire graph before onBeforeRender. Prepare
 // visibility first, then update visible branches once, before either pass.
+const voxelDraws=createVoxelDraws(renderer,scene);
+if(voxelDraws)voxelDraws.addActors([...enemies,...dummies]);
 scene.autoUpdate=false;
 scene.onBeforeRender=(renderer,world,view)=>{
   renderFrustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(view.projectionMatrix,view.matrixWorldInverse));
@@ -208,15 +210,19 @@ scene.onBeforeRender=(renderer,world,view)=>{
     if(!root.visible)continue;
     root.updateMatrixWorld();
     const body=root.userData.voxelBody;
-    if(!range||!body)continue;
+    if(!body)continue;
     for(const mesh of body.inner.children){
       if(!mesh.visible||!mesh.castShadow)continue;
       casterSphere.copy(mesh.geometry.boundingSphere).applyMatrix4(mesh.matrixWorld);
       // Include a two-texel PCF footprint on the directional shadow map.
-      if(casterInView(casterSphere.center,casterSphere.radius+padding,renderFrustum.planes,sunlight,range))continue;
+      if(casterInView(casterSphere.center,casterSphere.radius+padding,renderFrustum.planes,sunlight,range)){
+        if(voxelDraws)voxelDraws.consider(mesh,renderFrustum.intersectsSphere(casterSphere));
+        continue;
+      }
       hiddenForRender.push(mesh);mesh.visible=false;
     }
   }
+  if(voxelDraws)voxelDraws.submit(view,sun,range>0,hiddenForRender,renderFrustum);
 };
 scene.onAfterRender=()=>{
   for(const mesh of hiddenForRender)mesh.visible=true;
