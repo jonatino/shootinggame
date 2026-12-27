@@ -80,10 +80,12 @@ test('repeated destruction remains finite and bounded in the authored world',t=>
   assert.deepEqual(runtime.errors,[]);
   timings.sort((a,b)=>a-b);
   const report={seed:804,frames:240,simulationSeconds:4,peakRemeshes,largestRelease,
-    cpuFrameMs:{median:timings[120],p95:timings[228],max:timings[239]},state};
+    cpuFrameMs:{median:timings[120],p95:timings[228],p99:timings[237],max:timings[239]},
+    overBudget:timings.filter(ms=>ms>1000/60).length,state};
   fs.mkdirSync(path.join(projectRoot,'test-results'),{recursive:true});
   fs.writeFileSync(path.join(projectRoot,'test-results','astra-stress.json'),JSON.stringify(report,null,2));
   t.diagnostic(`CPU only: median ${report.cpuFrameMs.median.toFixed(2)} ms, `+
-    `p95 ${report.cpuFrameMs.p95.toFixed(2)} ms, max ${report.cpuFrameMs.max.toFixed(2)} ms; `+
+    `p95 ${report.cpuFrameMs.p95.toFixed(2)} ms, p99 ${report.cpuFrameMs.p99.toFixed(2)} ms, `+
+    `max ${report.cpuFrameMs.max.toFixed(2)} ms, ${report.overBudget}/240 over 16.67 ms; `+
     `${state.removed} removed voxels, ${state.world.bodies} rigid bodies, ${state.world.debris} debris chips. GPU time is excluded.`);
 });

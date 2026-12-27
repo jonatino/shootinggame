@@ -643,7 +643,7 @@ function buildStructuralCellShell(dObj){
     c.userData.climbProxy=!!dObj.cellClimbEnabled;
     c.userData.shellMesh=shell;
     scene.add(c);
-    c.updateMatrixWorld(true);
+    c.updateMatrixWorld(true);c.matrixAutoUpdate=false;
     const cellBox=box3Of(c);
     cellBox.owner=c;
     c.userData.fractureBox=cellBox;
@@ -1078,7 +1078,7 @@ function materializeFracture(dObj){
     c.quaternion.copy(rootWorldQuat);
     c.castShadow=true;
     scene.add(c);
-    c.updateMatrixWorld(true);
+    c.updateMatrixWorld(true);c.matrixAutoUpdate=false;
     /* The intact cells are real static pieces immediately. A later blast can
        hit them, and the rigid solver receives each piece at the instant its
        structural support fails. Compound groups are the exception: their

@@ -51,6 +51,7 @@ const {openGamePage}=require('./support/browser-runtime.cjs');
           scene.updateMatrixWorld(true);renderer.render(scene,camera);
           const end=performance.now();
           this.frames.push({tick:this.tick,elapsed:dt*1000,cpu:simulated-start,render:end-simulated,
+            workMs:end-start,drawCalls:renderer.info.render.calls,
             ...voxelPhysics.stats()});
         }};
       // Schedule damage on fixed ticks in both modes. The real-time run feeds
@@ -83,10 +84,13 @@ const {openGamePage}=require('./support/browser-runtime.cjs');
       removed:__collapsePerf.structures-voxelPhysics.stats().voxels,
       safety:__browserInputSafety.state()}));
     const summary=(frames,key)=>{const values=frames.map(f=>f[key]).sort((a,b)=>a-b);
-      return {median:values[Math.floor(values.length/2)],p95:values[Math.floor(values.length*0.95)],max:values.at(-1)};};
+      return {median:values[Math.floor(values.length/2)],p95:values[Math.floor(values.length*0.95)],
+        p99:values[Math.floor(values.length*0.99)],max:values.at(-1)};};
     const collapse=result.frames.filter(f=>f.tick>=240&&f.tick<600);
     result.summary={all:summary(result.frames,'cpu'),collapse:summary(collapse,'cpu'),
-      settled:summary(result.frames.filter(f=>f.tick>=720),'cpu'),render:summary(result.frames,'render')};
+      settled:summary(result.frames.filter(f=>f.tick>=720),'cpu'),render:summary(result.frames,'render'),
+      workMs:summary(result.frames,'workMs'),drawCalls:summary(result.frames,'drawCalls'),
+      overBudget:result.frames.filter(f=>f.workMs>1000/60).length,samples:result.frames.length};
     if(realtime)result.summary.animationFrameMs=summary(collapse,'elapsed');
     result.scenario=scenario;result.realtime=realtime;
     result.errors=runtime.errors;

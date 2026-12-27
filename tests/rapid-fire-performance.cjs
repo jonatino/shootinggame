@@ -20,7 +20,7 @@ const {openGamePage}=require('./support/browser-runtime.cjs');
     gameLoopSourcePath=path.resolve(`test-results/rapid-${label}-loop.js`);
     fs.writeFileSync(gameLoopSourcePath,loop.replace('performance.now()+SIMULATION_CPU_BUDGET_MS','Infinity'));
   }
-  const runtime=await openGamePage({seed:1120,scriptSourceRoot,gameLoopSourcePath});
+  const runtime=await openGamePage({seed:1120,scriptSourceRoot,gameLoopSourcePath,fixedPose:fixed});
   try{
     const {page}=runtime;
     await page.setViewportSize({width:1600,height:1000});
@@ -55,6 +55,7 @@ const {openGamePage}=require('./support/browser-runtime.cjs');
           const simulated=performance.now();renderer.render(scene,camera);
           const end=performance.now();
           this.frames.push({time,frameMs:dt*1000,cpu:simulated-start,render:end-simulated,
+            workMs:end-start,drawCalls:renderer.info.render.calls,
             ticks:simulationTicks,shots:playerWpn.shotSerial,...voxelPhysics.stats()});
         }};
     },mode);
@@ -78,8 +79,11 @@ const {openGamePage}=require('./support/browser-runtime.cjs');
       shots:playerWpn.shotSerial-__rapidPerf.shots,safety:__browserInputSafety.state()}));
     const measured=result.frames.filter(f=>f.time>=0.5);
     const summarize=key=>{const samples=measured.map(f=>f[key]).sort((a,b)=>a-b);
-      return {median:samples[Math.floor(samples.length/2)],p95:samples[Math.floor(samples.length*0.95)],max:samples.at(-1)};};
-    result.summary={frameMs:summarize('frameMs'),cpu:summarize('cpu'),render:summarize('render')};
+      return {median:samples[Math.floor(samples.length/2)],p95:samples[Math.floor(samples.length*0.95)],
+        p99:samples[Math.floor(samples.length*0.99)],max:samples.at(-1)};};
+    result.summary={frameMs:summarize('frameMs'),cpu:summarize('cpu'),render:summarize('render'),
+      workMs:summarize('workMs'),drawCalls:summarize('drawCalls'),
+      overBudget:measured.filter(f=>f.workMs>1000/60).length,samples:measured.length};
     result.mode=mode;result.fixed=fixed;result.errors=runtime.errors;
     if(fixed)delete result.summary.frameMs; // Supplied dt is not a measured frame interval.
     fs.mkdirSync('test-results',{recursive:true});

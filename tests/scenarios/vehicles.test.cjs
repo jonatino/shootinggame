@@ -233,3 +233,27 @@ test('batched track voxels follow each pivot and vehicle culling bounds contain 
   assert.equal(result.batches,2);
   assert.ok(result.checked>4000&&result.error<1e-5,JSON.stringify(result));
 });
+
+test('an offscreen vehicle remains visible to the shadow pass when its shadow can enter the view',()=>{
+  const runtime=createRuntime({gameplay:true,seed:1715});
+  const result=runtime.json(`(()=>{
+    const car=createVehicle('car',0,0),far=createVehicle('f35',0,80);
+    camera.position.set(0,2,0);camera.lookAt(0,2,-10);camera.updateMatrixWorld(true);
+    const dir=sun.position.clone().normalize();
+    // The elevated car sits on a light ray that hits the centre of the view.
+    car.mesh.position.set(0,2,-10).addScaledVector(dir,65);
+    const saved=renderer.shadowMap.enabled;
+    renderer.shadowMap.enabled=true;
+    scene.onBeforeRender(renderer,scene,camera);
+    const shadow=[car.mesh.visible,far.mesh.visible];
+    scene.onAfterRender();
+    const restored=far.mesh.visible;
+    renderer.shadowMap.enabled=false;
+    scene.onBeforeRender(renderer,scene,camera);
+    const unlit=car.mesh.visible;
+    scene.onAfterRender();
+    renderer.shadowMap.enabled=saved;
+    return {shadow,restored,unlit};
+  })()`);
+  assert.deepEqual(result,{shadow:[true,false],restored:true,unlit:false});
+});

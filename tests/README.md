@@ -46,8 +46,18 @@ SwiftShader takes about a second per full-world frame or screenshot; set
   `js/` for comparison. Profiles, samples and screenshots go to
   `test-results/rapid-<label>.*`. All input remains inside the guarded test page.
   Append `fixed` to replay exactly 600 frames and 1,200 physics ticks with the
-  catch-up budget disabled in the test page. This measures equal CPU work;
-  supplied frame intervals are excluded from its timing summary.
+  catch-up budget disabled in the test page. Fixed runs drive idle sway from
+  the replay tick so the muzzle follows the same path. In seeded browser runs
+  Three.js uses a separate random sequence for rendering resources, keeping
+  mesh allocations from changing shot spread or fracture seeds.
+
+Both browser profiles include median, p95, p99 and peak simulation time,
+render submission time, combined work (`workMs`) and camera draw calls.
+`overBudget` counts measured samples above 16.67 ms. The collapse profile
+includes the first blast. Rapid fire excludes a half-second warm-up.
+GPU completion and display pacing can add more time. Use the real-time
+run to check actual frame intervals. When comparing builds, check the shot
+count, simulated time and final state as well as the timing percentiles.
 
 ## Scenario rules
 
@@ -96,6 +106,8 @@ Track tests also check opposite belt travel during pivot turns. Flight checks
 cover engine spool-up and automatic F-35 landing-gear retraction/deployment.
 The culling test checks every military voxel against its assembly's bounding
 sphere and compares each batched belt cell with the individual link transform.
+The shadow test checks that a vehicle outside the camera view can still cast
+onto a visible surface and that the render pass restores its visibility.
 The browser replay saves close-up Humvee, Abrams, Black Hawk and F-35 views.
 Military visual regressions require the old solid drawing surfaces to be hidden
 and 6,000–25,000 exposed voxel instances per model, with a maximum 10 cm cell
@@ -166,6 +178,8 @@ contact forces alone.
   - burning timber keeping its fire and newly detached pieces taking one blast impulse
   - shrinking collision bounds as layers break away
   - coalesced mesh rebuilds and partial uploads of live debris instances
+  - matching triangles, vertex colours and normals before and after splitting
+    a batched wall, plus buffer reuse on consecutive cuts
 - **Gameplay** (through the real combat and character code):
   - standing on rubble and being pushed out of it
   - crush damage from a falling section
@@ -185,7 +199,8 @@ The full-world test cooks every authored structure, then checks that:
 
 The stress test cuts a tower's support course with real cannon damage plus
 secondary blasts. It records the largest one-frame loss of static voxels and
-the peak number of rebuilt render chunks in `test-results/astra-stress.json`.
+the peak number of rebuilt render chunks in `test-results/astra-stress.json`,
+alongside CPU percentiles and the number of frames above 16.67 ms.
 The replay must release over 10,000 voxels in one frame and rebuild at most
 32 render chunks per frame. In play, visual work also yields after about 3 ms,
 checked between chunks. Collisions and ray queries see damage immediately.

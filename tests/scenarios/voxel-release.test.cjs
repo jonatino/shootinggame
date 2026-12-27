@@ -30,7 +30,7 @@ test('large wall transfers its clean meshes and exposes the exact cut even acros
       const a=new THREE.Vector3(),c=new THREE.Vector3(),d=new THREE.Vector3();
       for(const m of body.inner.children){
         const g=m.geometry,p=g.attributes.position,indices=g.index.array;
-        for(let i=0;i<indices.length;i+=3){
+        for(let i=0;i<g.index.count;i+=3){
           a.fromBufferAttribute(p,indices[i]);
           c.fromBufferAttribute(p,indices[i+1]).sub(a);
           d.fromBufferAttribute(p,indices[i+2]).sub(a);
@@ -188,4 +188,111 @@ test('debris uploads only live instances and keeps colours unchanged during flig
   assert.equal(result.moved,true);
   assert.equal(result.matrixFloats,16);
   assert.equal(result.colorFloats,3);
+});
+
+test('batched layers keep their triangles, tint and normals through a partial release',()=>{
+  function replay(batch){
+    const runtime=createVoxelRuntime({seed:8110});
+    runtime.context.batch=batch;
+    return runtime.json(`(()=>{
+      const brick=subject.material('brick',0xa06040),glass=subject.material('glass',0x99ccff);
+      const st=staticBlock(0,4,0,8,8,0.5,{materialAt:(a,b,c,x,y,z)=>
+        y<3?(x===8&&z===0?brick:0):x>23&&y>17?glass:brick});
+      if(batch)subject.settleWorld(0);
+      function triangles(body){
+        const out=[];
+        for(const m of body.inner.children){
+          const g=m.geometry,attrs=g.attributes;
+          for(let i=0;i<g.index.count;i+=3){
+            let tri=m.material.opacity+' '+m.visible;
+            for(let v=i;v<i+3;v++){
+              const k=g.index.array[v]*3;
+              for(const a of [attrs.position,attrs.normal,attrs.color])
+                tri+=' '+a.array.subarray(k,k+3).join(',');
+            }
+            out.push(tri);
+          }
+        }
+        return out.sort();
+      }
+      const draws=st.inner.children.length,before=triangles(st);
+      subject.setBodyFaded(st,true);
+      const faded=triangles(st);
+      subject.carveSphere(new THREE.Vector3(-1.875,0.625,-0.125),0.08,{noise:0,power:1.2});
+      subject.syncVisuals();
+      const b=subject.chunks[0];
+      const indices=Array.from(b.occupied.subarray(0,b.indexCount));
+      const aligned=indices.length===b.activeN&&indices.every((i,k)=>b.vox[i]&&(!k||i>indices[k-1]));
+      return {draws,before,faded,aligned,standing:triangles(st),falling:triangles(b)};
+    })()`);
+  }
+  const plain=replay(false),packed=replay(true);
+  assert.ok(packed.draws<plain.draws);
+  assert.ok(packed.aligned&&packed.falling.length>0&&packed.standing.length>0);
+  assert.deepEqual({...packed,draws:plain.draws},plain);
+});
+
+test('consecutive edits reuse GPU buffers and draw only the current surface',()=>{
+  const runtime=createVoxelRuntime({seed:8111});
+  const result=runtime.json(`(()=>{
+    const st=staticBlock(0,2,0,4,4,0.25);
+    function cut(x){
+      subject.carveSphere(new THREE.Vector3(x,3.875,0),0.08,{power:1,noise:0});
+      subject.syncVisuals();
+      return st.inner.children[0].geometry;
+    }
+    const a=cut(-0.875),position=a.attributes.position,index=a.index;
+    const version=position.version;
+    const b=cut(-0.625);
+    return {same:a===b&&position===b.attributes.position&&index===b.index,
+      fresh:position.version>version,vertices:position.count,slots:position.array.length/3,
+      size:position.updateRange.count,indexSize:index.updateRange.count,indices:index.count,
+      inRange:index.array.subarray(0,index.count).every(i=>i<position.count)};
+  })()`);
+  assert.ok(result.same&&result.fresh&&result.inRange,JSON.stringify(result));
+  assert.ok(result.slots>result.vertices);
+  assert.equal(result.size,result.vertices*3);
+  assert.equal(result.indexSize,result.indices);
+});
+
+test('an edited wall can expose more faces after batching tightens its vertex buffer',()=>{
+  const runtime=createVoxelRuntime({seed:8113});
+  const result=runtime.json(`(()=>{
+    const wall=staticBlock(0,2,0,8,4,0.25);
+    function cut(x,y){
+      subject.carveSphere(new THREE.Vector3(x,y,0),0.08,{power:1,noise:0});
+      subject.syncVisuals();
+    }
+    for(let j=0;j<5;j++)cut(-3.625+j*0.75,3.875);
+    subject.settleWorld(0);
+    const part=wall.renderChunks[0],before=part.opaque.geometry;
+    const packed=!!part.batch,capacity=before.attributes.position.array.length/3;
+    const indexCapacity=before.index.array.length;
+    cut(-3.625,3.375);
+    const after=part.opaque.geometry;
+    return {packed,grew:after.attributes.position.count>capacity,
+      indicesFit:after.index.count<=indexCapacity,edited:wall.activeN};
+  })()`);
+  assert.deepEqual(result,{packed:true,grew:true,indicesFit:true,edited:506});
+});
+
+test('an intact floor carries its entire batch when its support fails',()=>{
+  const runtime=createVoxelRuntime({seed:8112});
+  const result=runtime.json(`(()=>{
+    const post=staticBlock(0,1,0,0.5,2,0.5);
+    const floor=staticBlock(0,2.125,0,8,0.25,8,{anchorBase:false});
+    step(0.1);subject.settleWorld(0);
+    const mesh=floor.inner.children[0],geometry=mesh.geometry;
+    const parts=floor.renderChunks.filter(c=>c&&c.batch).length;
+    subject.setBodyFaded(floor,true);
+    subject.carveSphere(new THREE.Vector3(0,1.9,0),0.48,{power:1.2,only:post,noise:0});
+    step(1/60);
+    const b=subject.chunks.find(c=>c.st===floor);
+    const intact=b.inner.children.length===1&&mesh.parent===b.inner&&mesh.geometry===geometry;
+    subject.carveSphere(new THREE.Vector3(-2.125,b.pos.y,-2.125),0.1,{power:1,only:b,noise:0});
+    subject.syncVisuals();
+    return {parts,intact,opaque:mesh.material.opacity===1,separate:b.inner.children.length,
+      old:floor.inner.children.length,voxels:b.activeN};
+  })()`);
+  assert.deepEqual(result,{parts:4,intact:true,opaque:true,separate:4,old:0,voxels:1023});
 });

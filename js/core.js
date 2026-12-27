@@ -131,6 +131,9 @@ renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
 
 const scene=new THREE.Scene();
+// The root is always identity. Recomputing it forces Three to multiply
+// every descendant matrix, even for static buildings and hidden cells.
+scene.matrixAutoUpdate=false;
 scene.background=new THREE.Color(0x8fb8d8);
 scene.fog=new THREE.Fog(0x8fb8d8,90,260);
 const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,0.1,500);
@@ -468,20 +471,51 @@ function flushDeferredGeometryDisposals(){
 }
 const dynamicChunkMaterials=new Map();
 const MAX_PARTICLES=260;
-/* Particle geometry is shared, but opacity is animated per instance, so the
-   materials themselves cannot be shared between live effects. Recycle them by
-   effect family instead of allocating and disposing dozens of WebGL material
-   objects on every RPG impact. This keeps the visual blend modes unchanged
-   while making repeated destruction much friendlier to the renderer/GC. */
-const particleMaterialPools={smoke:[],fire:[],impact:[],mark:[]};
+// Muzzle and impact particles blend additively. Their independent colour,
+// scale and fade fit in two instanced draws. Smoke and marks retain the
+// renderer's per-object transparency sorting.
+function createFlashBatch(geometry){
+  const material=new THREE.MeshBasicMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending});
+  const colors=new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES*4),4);
+  colors.setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('flashColor',colors);
+  material.onBeforeCompile=shader=>{
+    shader.vertexShader='attribute vec4 flashColor; varying vec4 vFlash;\n'+shader.vertexShader
+      .replace('#include <begin_vertex>','#include <begin_vertex>\nvFlash=flashColor;');
+    shader.fragmentShader='varying vec4 vFlash;\n'+shader.fragmentShader
+      .replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor*=vFlash;');
+  };
+  const mesh=new THREE.InstancedMesh(geometry,material,MAX_PARTICLES);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.frustumCulled=false;mesh.count=0;scene.add(mesh);
+  return {mesh,colors};
+}
+const muzzleBatch=createFlashBatch(geoFire),impactBatch=createFlashBatch(geoImpact);
+const flashPool=[];
+function acquireFlash(batch,color){
+  const p=flashPool.pop()||{position:V(),scale:V(),userData:{vel:V()},color:new THREE.Color()};
+  p.batch=batch;p.color.set(color);
+  return p;
+}
+function writeFlash(p,opacity){
+  const {mesh,colors}=p.batch,i=mesh.count++,m=mesh.instanceMatrix.array,k=i*16;
+  m[k]=p.scale.x;m[k+5]=p.scale.y;m[k+10]=p.scale.z;m[k+15]=1;
+  m[k+12]=p.position.x;m[k+13]=p.position.y;m[k+14]=p.position.z;
+  colors.setXYZW(i,p.color.r,p.color.g,p.color.b,opacity);
+}
+function uploadFlashes(batch){
+  const {mesh,colors}=batch;
+  if(!mesh.count)return;
+  mesh.instanceMatrix.updateRange.count=mesh.count*16;mesh.instanceMatrix.needsUpdate=true;
+  colors.updateRange.count=mesh.count*4;colors.needsUpdate=true;
+}
+
+const particleMaterialPools={smoke:[],mark:[]};
 function acquireParticleMaterial(kind,color){
   const pool=particleMaterialPools[kind]||particleMaterialPools.smoke;
   let material=pool.pop();
   if(!material){
-    if(kind==='fire'||kind==='impact')
-      material=new THREE.MeshBasicMaterial({transparent:true,opacity:0.9,
-        blending:THREE.AdditiveBlending,depthWrite:false});
-    else if(kind==='mark')
+    if(kind==='mark')
       material=new THREE.MeshBasicMaterial({transparent:true,opacity:0.72,
         depthWrite:false,side:THREE.DoubleSide});
     else
@@ -489,15 +523,9 @@ function acquireParticleMaterial(kind,color){
         depthWrite:false});
   }
   material.color.set(color===undefined?0xffffff:color);
-  material.opacity=kind==='mark'?0.72:(kind==='smoke'?0.7:0.9);
-  material.transparent=true;
-  material.depthWrite=false;
-  if(kind==='fire'||kind==='impact')material.blending=THREE.AdditiveBlending;
-  else material.blending=THREE.NormalBlending;
-  if(kind==='mark')material.side=THREE.DoubleSide;
+  material.opacity=kind==='mark'?0.72:0.7;
   if(!material.userData)material.userData={};
   material.userData.particlePoolLease=true;
-  material.needsUpdate=true;
   return material;
 }
 function makeParticleMesh(geometry,kind,color){
@@ -506,9 +534,12 @@ function makeParticleMesh(geometry,kind,color){
   p.userData.particleMaterialReleased=false;
   return p;
 }
-function releaseParticleMaterial(p){
-  if(!p||!p.material)return;
-  if(p.userData&&p.userData.particleMaterialReleased)return;
+function releaseParticle(p){
+  if(!p)return;
+  if(p.batch){flashPool.push(p);return;}
+  scene.remove(p);
+  if(p.geometry&&!SHARED_GEO.has(p.geometry))p.geometry.dispose();
+  if(!p.material||p.userData.particleMaterialReleased)return;
   if(p.userData)p.userData.particleMaterialReleased=true;
   const kind=p.userData&&p.userData.particleMaterialKind;
   const pool=particleMaterialPools[kind];
@@ -525,11 +556,7 @@ function addParticle(p){
      spike or an unbounded transparent draw list. */
   if(particles.length>=MAX_PARTICLES){
     const old=particles.shift();
-    if(old){
-      scene.remove(old);
-      if(old.geometry&&!SHARED_GEO.has(old.geometry))old.geometry.dispose();
-      releaseParticleMaterial(old);
-    }
+    if(old)releaseParticle(old);
   }
   particles.push(p);
   return p;

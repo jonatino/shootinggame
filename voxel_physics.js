@@ -17,7 +17,7 @@
    occlusion and per-voxel colour variation. */
 root.createVoxelDestructionEngine=function createVoxelDestructionEngine(options){
   const THREE=options.THREE,scene=options.scene;
-  const {floor,min,max,abs,sqrt,exp,sin,cos}=Math;
+  const {floor,min,max,abs,sqrt,exp,sin,cos,imul}=Math;
   const noop=()=>{};
   const addStaticBox=options.addStaticBox||noop;
   const removeStaticBox=options.removeStaticBox||noop;
@@ -53,8 +53,8 @@ root.createVoxelDestructionEngine=function createVoxelDestructionEngine(options)
   /* Deterministic hashes keep hole edges, colour noise and fire spread stable
      under a seeded Math.random in tests while still looking irregular. */
   function hash01(i){
-    let h=Math.imul((i|0)^0x9e3779b9,2654435761)>>>0;
-    h^=h>>>15;h=Math.imul(h,2246822519)>>>0;h^=h>>>13;
+    let h=imul((i|0)^0x9e3779b9,2654435761)>>>0;
+    h^=h>>>15;h=imul(h,2246822519)>>>0;h^=h>>>13;
     return (h>>>0)/4294967296;
   }
   const rand=()=>Math.random();
@@ -178,8 +178,8 @@ root.createVoxelDestructionEngine=function createVoxelDestructionEngine(options)
     const count=nx*ny*nz;
     const body={
       id:nextBodyId++,isStatic,nx,ny,nz,vs,sx:vs,sy:vs,sz:vs,layer:nx*nz,count,
-      vox:new Uint8Array(count),alive:null,tint:null,dmg:null,mark:null,
-      activeN:0,ox:0,oy:0,oz:0,
+      vox:new Uint8Array(count),occupied:null,alive:null,tint:null,dmg:null,mark:null,
+      activeN:0,occupiedEnd:count,ox:0,oy:0,oz:0,
       origin:new THREE.Vector3(),pos:new THREE.Vector3(),q:new THREE.Quaternion(),
       com:new THREE.Vector3(),vel:new THREE.Vector3(),angVel:new THREE.Vector3(),
       prevPos:new THREE.Vector3(),prevQ:new THREE.Quaternion(),
@@ -202,14 +202,34 @@ root.createVoxelDestructionEngine=function createVoxelDestructionEngine(options)
   /* Mass properties from voxel densities. Inertia is about the centre of
      mass and includes each cube's own m*s*s/6 term. */
   const inertiaScratch=new Float64Array(9);
+  let staticMassCells=new Int32Array(4096);
+  function occupiedCells(b){
+    // Grids only lose material. Keep dynamic indices in lattice order so
+    // crushing and fracture sum exactly the same cells in the same order.
+    const vox=b.vox;
+    let indices=b.occupied,used=0;
+    if(indices){
+      for(let k=0;k<b.indexCount;k++){
+        const i=indices[k];if(vox[i])indices[used++]=i;
+      }
+    }else{
+      if(b.isStatic){
+        if(staticMassCells.length<b.activeN)staticMassCells=new Int32Array(b.activeN);
+        indices=staticMassCells;
+      }else indices=b.occupied=new Int32Array(b.activeN);
+      for(let i=0;i<vox.length;i++)if(vox[i])indices[used++]=i;
+    }
+    b.indexCount=used;
+    return indices;
+  }
   function computeMassProperties(b){
     const vs=b.vs,vol=vs*vs*vs,nx=b.nx,nz=b.nz,layer=b.layer;
     let mass=0,cx=0,cy=0,cz=0;
     let x0=nx,y0=b.ny,z0=nz,x1=0,y1=0,z1=0;
     let sxx=0,syy=0,szz=0,sxy=0,sxz=0,syz=0,self=0;
-    const vox=b.vox;
-    for(let i=0;i<vox.length;i++){
-      const p=vox[i];if(!p)continue;
+    const vox=b.vox,indices=occupiedCells(b);
+    for(let k=0;k<b.indexCount;k++){
+      const i=indices[k],p=vox[i];
       const m=kindDensity[palKind[p]]*vol;
       const gx=i%nx,gz=((i/nx)|0)%nz,gy=(i/layer)|0;
       if(gx<x0)x0=gx;if(gx>x1)x1=gx;
@@ -348,7 +368,8 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     b.faded=!!faded;
     for(const entry of b.renderChunks){
       if(!entry)continue;
-      if(entry.opaque)entry.opaque.material=faded?fadeMaterial:voxelMaterial;
+      const solid=entry.batch?entry.batch.mesh:entry.opaque;
+      if(solid)solid.material=faded?fadeMaterial:voxelMaterial;
       if(entry.glass)entry.glass.visible=!faded;
     }
   }
@@ -417,19 +438,36 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     }
     if(glass)glassQuads++;else meshQuads++;
   }
-  function buildGeometry(glass){
+  // Keep the WebGL buffers and vertex bindings of repeatedly hit chunks.
+  // First builds are exact. Grow only when a cut exposes more surface.
+  function writeAttribute(attribute,source,count){
+    const size=count*attribute.itemSize;
+    attribute.array.set(source.subarray(0,size));
+    attribute.count=count;
+    attribute.updateRange.count=size;
+    attribute.needsUpdate=true;
+  }
+  function buildGeometry(glass,mesh){
     const quads=glass?glassQuads:meshQuads;
     if(!quads)return null;
-    const P=glass?glassPos:meshPos,N=glass?glassNorm:meshNorm,C=glass?glassCol:meshCol,
-      I=glass?glassIdx:meshIdx;
-    const geometry=new THREE.BufferGeometry();
-    geometry.setAttribute('position',new THREE.BufferAttribute(P.slice(0,quads*12),3));
-    geometry.setAttribute('normal',new THREE.BufferAttribute(N.slice(0,quads*12),3,true));
-    geometry.setAttribute('color',new THREE.BufferAttribute(C.slice(0,quads*12),3,true));
-    const vertexCount=quads*4;
-    const index=vertexCount<65536?new Uint16Array(quads*6):new Uint32Array(quads*6);
-    index.set(I.subarray(0,quads*6));
-    geometry.setIndex(new THREE.BufferAttribute(index,1));
+    let geometry=mesh&&mesh.geometry;
+    // An unpacked batch can have a tight vertex view even when the
+    // original index buffer still has spare capacity.
+    if(!geometry||geometry.index.array.length<quads*6||geometry.attributes.position.array.length<quads*12){
+      const capacity=geometry?Math.ceil(quads*1.25):quads;
+      if(geometry)geometry.dispose();
+      geometry=new THREE.BufferGeometry();
+      geometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(capacity*12),3));
+      geometry.setAttribute('normal',new THREE.BufferAttribute(new Int8Array(capacity*12),3,true));
+      geometry.setAttribute('color',new THREE.BufferAttribute(new Uint8Array(capacity*12),3,true));
+      const Index=capacity*4<65536?Uint16Array:Uint32Array;
+      geometry.setIndex(new THREE.BufferAttribute(new Index(capacity*6),1));
+    }
+    const {position,normal,color}=geometry.attributes;
+    writeAttribute(position,glass?glassPos:meshPos,quads*4);
+    writeAttribute(normal,glass?glassNorm:meshNorm,quads*4);
+    writeAttribute(color,glass?glassCol:meshCol,quads*4);
+    writeAttribute(geometry.index,glass?glassIdx:meshIdx,quads*6);
     geometry.computeBoundingSphere();
     return geometry;
   }
@@ -536,16 +574,93 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   }
   /* A voxel edit changes faces and AO in a one-voxel neighbourhood. */
   function markRenderAround(b,x,y,z){
-    x+=b.rx;y+=b.ry;z+=b.rz;
-    const x0=max(0,((x-1)/RENDER_CHUNK)|0),x1=min(b.rcx-1,((x+1)/RENDER_CHUNK)|0);
-    const y0=max(0,((y-1)/RENDER_CHUNK)|0),y1=min(b.rcy-1,((y+1)/RENDER_CHUNK)|0);
-    const z0=max(0,((z-1)/RENDER_CHUNK)|0),z1=min(b.rcz-1,((z+1)/RENDER_CHUNK)|0);
+    // Inside a chunk the entire AO halo fits in one mesh. Most cells
+    // moved by a fracture land here and have already dirtied that mesh.
+    const s=RENDER_CHUNK,ix=x+b.rx,iy=y+b.ry,iz=z+b.rz;
+    const rx=ix%s,ry=iy%s,rz=iz%s;
+    if(rx>0&&rx<s-1&&ry>0&&ry<s-1&&rz>0&&rz<s-1){
+      markRenderChunk(b,(((iy/s)|0)*b.rcz+((iz/s)|0))*b.rcx+((ix/s)|0));
+      return;
+    }
+    markRenderBox(b,x,y,z,x,y,z);
+  }
+  function markRenderBox(b,lx,ly,lz,hx,hy,hz){
+    const x0=max(0,((lx+b.rx-1)/RENDER_CHUNK)|0),x1=min(b.rcx-1,((hx+b.rx+1)/RENDER_CHUNK)|0);
+    const y0=max(0,((ly+b.ry-1)/RENDER_CHUNK)|0),y1=min(b.rcy-1,((hy+b.ry+1)/RENDER_CHUNK)|0);
+    const z0=max(0,((lz+b.rz-1)/RENDER_CHUNK)|0),z1=min(b.rcz-1,((hz+b.rz+1)/RENDER_CHUNK)|0);
     for(let cy=y0;cy<=y1;cy++)for(let cz=z0;cz<=z1;cz++)for(let cx=x0;cx<=x1;cx++)
       markRenderChunk(b,(cy*b.rcz+cz)*b.rcx+cx);
   }
   const renderQueue=new Set();
+  // The opaque chunks of a settled structure have the same lattice,
+  // material and transform. Draw neighbouring groups together in both
+  // the camera and shadow passes. Keep glass separate for depth sorting.
+  function batchStaticChunks(st){
+    if(!st.activeN||st.renderChunks.length<2)return;
+    for(let y=0;y<st.rcy;y+=2)for(let z=0;z<st.rcz;z+=2)for(let x=0;x<st.rcx;x+=2){
+      const parts=[];
+      let vertices=0,indices=0;
+      for(let dy=y;dy<min(y+2,st.rcy);dy++)for(let dz=z;dz<min(z+2,st.rcz);dz++)
+        for(let dx=x;dx<min(x+2,st.rcx);dx++){
+          const e=st.renderChunks[(dy*st.rcz+dz)*st.rcx+dx];
+          if(!e||!e.opaque||e.batch)continue;
+          parts.push(e);
+          vertices+=e.opaque.geometry.attributes.position.count;
+          indices+=e.opaque.geometry.index.count;
+        }
+      if(parts.length<2)continue;
+      const g=new THREE.BufferGeometry();
+      for(const name of ['position','normal','color']){
+        const sample=parts[0].opaque.geometry.attributes[name];
+        const data=new sample.array.constructor(vertices*3);
+        let offset=0;
+        for(const e of parts){
+          const attr=e.opaque.geometry.attributes[name];
+          const length=attr.count*3;
+          data.set(attr.array.subarray(0,length),offset);
+          // Retain a view for local edits without duplicating vertex data.
+          attr.array=data.subarray(offset,offset+length);
+          offset+=length;
+        }
+        g.setAttribute(name,new THREE.BufferAttribute(data,3,sample.normalized));
+      }
+      const index=vertices<65536?new Uint16Array(indices):new Uint32Array(indices);
+      let offset=0,base=0;
+      for(const e of parts){
+        const src=e.opaque.geometry,ii=src.index.array;
+        for(let i=0;i<src.index.count;i++)index[offset++]=base+ii[i];
+        base+=src.attributes.position.count;
+      }
+      g.setIndex(new THREE.BufferAttribute(index,1));g.computeBoundingSphere();
+      const mesh=new THREE.Mesh(g,parts[0].opaque.material);
+      mesh.castShadow=true;mesh.receiveShadow=true;mesh.raycast=noop;
+      mesh.matrixAutoUpdate=false;mesh.updateMatrix();
+      const batch={mesh,parts,moved:0};
+      for(const e of parts){
+        st.inner.remove(e.opaque);e.batch=batch;
+      }
+      st.inner.add(mesh);
+    }
+  }
+  // Restore at most eight original chunks on the first local edit. A
+  // complete batch stays together when a support failure releases it.
+  function unpackBatch(batch){
+    const mesh=batch.mesh;
+    mesh.parent.remove(mesh);mesh.geometry.dispose();
+    for(const e of batch.parts){
+      e.batch=null;
+      e.opaque.material=e.owner.faded?fadeMaterial:voxelMaterial;
+      e.opaque.matrixWorldNeedsUpdate=true;
+      e.owner.inner.add(e.opaque);
+    }
+  }
   function disposeChunkMeshes(entry){
     if(!entry)return;
+    if(entry.batch&&entry.batch.mesh.parent){
+      const mesh=entry.batch.mesh;
+      mesh.parent.remove(mesh);mesh.geometry.dispose();
+    }
+    entry.batch=null;
     if(entry.opaque){entry.opaque.parent&&entry.opaque.parent.remove(entry.opaque);entry.opaque.geometry.dispose();}
     if(entry.glass){entry.glass.parent&&entry.glass.parent.remove(entry.glass);entry.glass.geometry.dispose();}
     entry.opaque=null;entry.glass=null;
@@ -558,10 +673,11 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     else meshQuads=glassQuads=0;
     remeshCount++;
     let entry=b.renderChunks[ci];
-    if(!entry){entry={opaque:null,glass:null};b.renderChunks[ci]=entry;}
-    const opaque=buildGeometry(false),glass=buildGeometry(true);
+    if(!entry){entry={opaque:null,glass:null,owner:b,batch:null};b.renderChunks[ci]=entry;}
+    if(entry.batch)unpackBatch(entry.batch);
+    const opaque=buildGeometry(false,entry.opaque),glass=buildGeometry(true,entry.glass);
     if(opaque){
-      if(entry.opaque){entry.opaque.geometry.dispose();entry.opaque.geometry=opaque;}
+      if(entry.opaque)entry.opaque.geometry=opaque;
       else{
         const mesh=new THREE.Mesh(opaque,b.faded?fadeMaterial:voxelMaterial);
         mesh.castShadow=true;mesh.receiveShadow=true;mesh.raycast=noop;
@@ -572,7 +688,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       b.inner.remove(entry.opaque);entry.opaque.geometry.dispose();entry.opaque=null;
     }
     if(glass){
-      if(entry.glass){entry.glass.geometry.dispose();entry.glass.geometry=glass;}
+      if(entry.glass)entry.glass.geometry=glass;
       else{
         const mesh=new THREE.Mesh(glass,glassMaterial);
         mesh.castShadow=false;mesh.receiveShadow=true;mesh.raycast=noop;mesh.renderOrder=2;
@@ -658,7 +774,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     const x1=Math.min(st.nx,x0+COLLISION_CHUNK),y1=Math.min(st.ny,y0+COLLISION_CHUNK),
       z1=Math.min(st.nz,z0+COLLISION_CHUNK);
     let chunk=st.collisionChunks[ci];
-    if(!st.activeN&&chunk){
+    if(chunk&&(!st.activeN||y0*st.layer>=st.occupiedEnd)){
       for(let k=0;k<chunk.used;k++)removeStaticBox(chunk.boxes[k]);
       chunk.used=0;
       return;
@@ -1073,12 +1189,15 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   function wakeRemovedVoxels(st,removed){
     if(!removed.length)return;
     let minX=Infinity,minY=Infinity,minZ=Infinity,maxX=-Infinity,maxY=-Infinity,maxZ=-Infinity;
-    const vs=st.vs,o=st.origin;
     for(const i of removed){
       const x=i%st.nx,z=((i/st.nx)|0)%st.nz,y=(i/st.layer)|0;
       minX=min(minX,x);maxX=max(maxX,x);minY=min(minY,y);maxY=max(maxY,y);
       minZ=min(minZ,z);maxZ=max(maxZ,z);
     }
+    wakeRemovedBounds(st,minX,minY,minZ,maxX,maxY,maxZ);
+  }
+  function wakeRemovedBounds(st,minX,minY,minZ,maxX,maxY,maxZ){
+    const vs=st.vs,o=st.origin;
     wakeRegion(o.x+minX*vs-WAKE_MARGIN,o.y+minY*vs-WAKE_MARGIN,o.z+minZ*vs-WAKE_MARGIN,
       o.x+(maxX+1)*vs+WAKE_MARGIN,o.y+(maxY+1)*vs+WAKE_MARGIN,o.z+(maxZ+1)*vs+WAKE_MARGIN,null);
     wakeDebrisRegion(o.x+minX*vs-0.2,o.y+minY*vs-0.2,o.z+minZ*vs-0.2,
@@ -1101,7 +1220,8 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       if(removed.length>other.layer){
         // Recheck the whole base once for bulk releases, including props
         // with a finer voxel pitch than their supporting slab.
-        for(const i of removed)if(i>=first&&i<last){
+        for(let k=0;k<removed.length;k++){
+          const i=removed[k];if(i<first||i>=last)continue;
           other.pendingSeeds=bottomSeeds(other);
           dependentQueue.add(other);break;
         }
@@ -1139,8 +1259,14 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
      ground or another static structure. The search is best-first toward
      y=0, so a supported wall terminates in roughly its height in steps
      while a detached piece is explored exactly once. */
-  const searchBuckets=[];
-  let searchList=new Int32Array(4096);
+  let searchHeads=new Int32Array(128);
+  let searchList=new Int32Array(4096),searchNext=new Int32Array(4096);
+  function reserveSearch(n,ny){
+    if(searchList.length<n){
+      searchList=new Int32Array(n);searchNext=new Int32Array(n);
+    }
+    if(searchHeads.length<ny)searchHeads=new Int32Array(ny);
+  }
   function ensureMark(b){if(!b.mark)b.mark=new Uint32Array(b.count);}
   let markEpoch=1;
   function nextMarkEpoch(){
@@ -1164,25 +1290,23 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     const vox=st.vox,nx=st.nx,ny=st.ny,nz=st.nz,layer=st.layer,mark=st.mark;
     const base=nextMarkEpoch();
     /* mark: base = visited by an anchored search; base+1 = detached. */
+    reserveSearch(st.activeN,ny);
     const islands=[];
     const visitSeed=seed=>{
       if(!vox[seed]||mark[seed]===base||mark[seed]===base+1)return;
-      for(let k=0;k<ny;k++){if(searchBuckets[k])searchBuckets[k].length=0;else searchBuckets[k]=[];}
-      let count=0,minBucket=ny;
-      const push=i=>{
-        const y=(i/layer)|0;
-        searchBuckets[y].push(i);if(y<minBucket)minBucket=y;
-      };
+      // One stack per height, linked by offsets into the visited list.
+      // Pushing down a course takes priority without rescanning the grid.
+      searchHeads.fill(-1,0,ny);
       const tag=base+1;
-      mark[seed]=tag;push(seed);
-      if(count>=searchList.length){const g=new Int32Array(searchList.length*2);g.set(searchList);searchList=g;}
-      searchList[count++]=seed;
+      let level=(seed/layer)|0,count=1;
+      searchList[0]=seed;searchNext[0]=-1;searchHeads[level]=0;
+      mark[seed]=tag;
       let anchored=false;
-      while(minBucket<ny){
-        const bucket=searchBuckets[minBucket];
-        if(!bucket.length){minBucket++;continue;}
-        const i=bucket.pop();
-        const x=i%nx,z=((i/nx)|0)%nz,y=(i/layer)|0;
+      while(level<ny){
+        const head=searchHeads[level];
+        if(head<0){level++;continue;}
+        const i=searchList[head],x=i%nx,z=((i/nx)|0)%nz,y=level;
+        searchHeads[y]=searchNext[head];
         if(y===0&&bottomAnchored(st,x,z)){anchored=true;break;}
         for(let n=0;n<6;n++){
           let j;
@@ -1196,9 +1320,11 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
           const mj=mark[j];
           if(mj===base){anchored=true;break;}
           if(mj===tag)continue;
-          mark[j]=tag;push(j);
-          if(count>=searchList.length){const g=new Int32Array(searchList.length*2);g.set(searchList);searchList=g;}
-          searchList[count++]=j;
+          const row=n===0?y-1:n===5?y+1:y;
+          mark[j]=tag;
+          searchList[count]=j;searchNext[count]=searchHeads[row];
+          searchHeads[row]=count++;
+          if(row<level)level=row;
         }
         if(anchored)break;
       }
@@ -1231,33 +1357,12 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     const vox=b.vox,nx=b.nx,ny=b.ny,nz=b.nz,layer=b.layer,mark=b.mark;
     const components=[];
     const base=nextMarkEpoch();
-    if(splitStack.length<b.activeN){
-      splitStack=new Int32Array(b.activeN);
-      componentCells=new Int32Array(b.activeN);
-    }
+    reserveFlood(b.activeN);
     let used=0;
     const flood=seed=>{
       if(!vox[seed]||mark[seed]===base)return;
       const start=used;
-      let sp=0;
-      mark[seed]=base;
-      splitStack[sp++]=seed;
-      while(sp){
-        const i=splitStack[--sp];componentCells[used++]=i;
-        const x=i%nx,z=((i/nx)|0)%nz,y=(i/layer)|0;
-        for(let n=0;n<6;n++){
-          let j;
-          if(n===0){if(x===0)continue;j=i-1;}
-          else if(n===1){if(x===nx-1)continue;j=i+1;}
-          else if(n===2){if(z===0)continue;j=i-nx;}
-          else if(n===3){if(z===nz-1)continue;j=i+nx;}
-          else if(n===4){if(y===0)continue;j=i-layer;}
-          else{if(y===ny-1)continue;j=i+layer;}
-          if(!vox[j]||mark[j]===base)continue;
-          mark[j]=base;
-          splitStack[sp++]=j;
-        }
-      }
+      used=collectConnected(b,seed,base,start,true);
       components.push(componentCells.subarray(start,used));
     };
     for(const r of removed){
@@ -1280,11 +1385,43 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
   }
   let splitStack=new Int32Array(4096),componentCells=new Int32Array(4096);
 
+  function reserveFlood(n){
+    if(componentCells.length>=n)return;
+    splitStack=new Int32Array(n);
+    componentCells=new Int32Array(n);
+  }
+  // Reuse a single frontier for impact splits and Voronoi fragments.
+  // Preserve depth-first edit order and breadth-first fracture order so
+  // equal-sized pieces and tiny chips keep their deterministic identities.
+  function collectConnected(b,seed,epoch,used,depthFirst){
+    const {vox,mark,nx,nz,ny,layer}=b;
+    let head=0,tail=1;
+    splitStack[0]=seed;mark[seed]=epoch;
+    while(head<tail){
+      const i=splitStack[depthFirst?--tail:head++];
+      componentCells[used++]=i;
+      const x=i%nx,z=((i/nx)|0)%nz,y=(i/layer)|0;
+      let j=i-1;
+      if(x&&vox[j]&&mark[j]!==epoch){mark[j]=epoch;splitStack[tail++]=j;}
+      j=i+1;
+      if(x+1<nx&&vox[j]&&mark[j]!==epoch){mark[j]=epoch;splitStack[tail++]=j;}
+      j=i-nx;
+      if(z&&vox[j]&&mark[j]!==epoch){mark[j]=epoch;splitStack[tail++]=j;}
+      j=i+nx;
+      if(z+1<nz&&vox[j]&&mark[j]!==epoch){mark[j]=epoch;splitStack[tail++]=j;}
+      j=i-layer;
+      if(y&&vox[j]&&mark[j]!==epoch){mark[j]=epoch;splitStack[tail++]=j;}
+      j=i+layer;
+      if(y+1<ny&&vox[j]&&mark[j]!==epoch){mark[j]=epoch;splitStack[tail++]=j;}
+    }
+    return used;
+  }
+
   // A clean chunk can move between the two groups without touching a GPU
   // buffer. Include the one-cell AO halo: if any of it stayed behind, the
   // newly exposed surfaces and shadows must be rebuilt on both bodies.
   function transferRenderChunks(src,b,dirty){
-    const size=RENDER_CHUNK;
+    const size=RENDER_CHUNK,movedBatches=[];
     const dx=(b.ox/size)|0,dy=(b.oy/size)|0,dz=(b.oz/size)|0;
     for(let ci=0;ci<b.renderChunks.length;ci++){
       const x=dx+ci%b.rcx,y=dy+((ci/(b.rcx*b.rcz))|0),z=dz+(((ci/b.rcx)|0)%b.rcz);
@@ -1297,14 +1434,24 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       b.renderDirtyFlags[ci]=dirty[si];
       src.renderChunks[si]=null;
       if(!entry)continue;
-      b.renderChunks[ci]=entry;
-      if(entry.opaque){entry.opaque.material=voxelMaterial;b.inner.add(entry.opaque);}
+      b.renderChunks[ci]=entry;entry.owner=b;
+      if(entry.batch){
+        if(entry.batch.moved++===0)movedBatches.push(entry.batch);
+      }else if(entry.opaque){entry.opaque.material=voxelMaterial;b.inner.add(entry.opaque);}
       if(entry.glass){entry.glass.visible=true;b.inner.add(entry.glass);}
+    }
+    for(const batch of movedBatches){
+      if(batch.moved!==batch.parts.length)unpackBatch(batch);
+      else{
+        batch.mesh.material=voxelMaterial;
+        b.inner.add(batch.mesh);
+      }
     }
   }
   function hasVoxelsAroundChunk(b,cx,cy,cz){
     const s=RENDER_CHUNK,x0=max(0,cx*s-1),x1=min(b.nx,(cx+1)*s+1);
     const y1=min(b.ny,(cy+1)*s+1),z1=min(b.nz,(cz+1)*s+1);
+    if(max(0,cy*s-1)*b.layer>=b.occupiedEnd)return false;
     for(let y=max(0,cy*s-1);y<y1;y++)for(let z=max(0,cz*s-1);z<z1;z++){
       let i=(y*b.nz+z)*b.nx+x0;
       for(let x=x0;x<x1;x++)if(b.vox[i++])return true;
@@ -1324,18 +1471,67 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     for(let ci=0;ci<st.renderChunks.length;ci++)markRenderChunk(st,ci);
   }
 
+  function removeLargeSection(st,cells,x0,y0,z0,x1,y1,z1){
+    // A tower leaving only its foundations is cheaper to account for
+    // from the remaining material. Preserve designed strengths and timers.
+    const vox=st.vox,tint=st.tint,dmg=st.dmg;
+    for(let k=0;k<cells.length;k++){
+      const i=cells[k];vox[i]=0;
+      if(tint)tint[i]=0;
+      if(dmg)dmg[i]=0;
+    }
+    st.damaged=true;st.activeN-=cells.length;
+    topologyRevision=(topologyRevision+cells.length)>>>0||1;
+    // Intact foundations often occupy just one or two rows. The grid
+    // never grows, so subsequent scans can skip all the empty floors.
+    let end=st.occupiedEnd;
+    while(end&&!vox[end-1])end--;
+    st.occupiedEnd=end;
+    if(st.integrity)sumIntegrity(st);
+    const c=COLLISION_CHUNK;
+    for(let y=floor(y0/c);y<=floor(y1/c);y++)for(let z=floor(z0/c);z<=floor(z1/c);z++)
+      for(let x=floor(x0/c);x<=floor(x1/c);x++){
+        const ci=(y*st.ccz+z)*st.ccx+x;
+        if(st.collisionDirtyFlags[ci])continue;
+        st.collisionDirtyFlags[ci]=1;st.collisionDirty.push(ci);
+      }
+    markRenderBox(st,x0,y0,z0,x1,y1,z1);
+  }
+  function islandBounds(src,cells){
+    const {nx,nz,layer}=src;
+    let minX=Infinity,minY=Infinity,minZ=Infinity,maxX=-1,maxY=-1,maxZ=-1;
+    for(let k=0;k<cells.length;k++){
+      const i=cells[k];
+      const x=i%nx,z=((i/nx)|0)%nz,y=(i/layer)|0;
+      if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;if(z<minZ)minZ=z;if(z>maxZ)maxZ=z;
+    }
+    return {minX,minY,minZ,maxX,maxY,maxZ};
+  }
+  function copyIsland(src,b,cells,minX,minY,minZ,whole){
+    const {nx,nz,layer}=src,bx=b.nx,bz=b.nz,hasTint=!!src.tint,hasDmg=!!src.dmg;
+    if(whole&&b.count===src.count){
+      b.vox.set(src.vox);
+      if(hasTint)b.tint.set(src.tint);
+      if(hasDmg)b.dmg.set(src.dmg);
+    }else for(let k=0;k<cells.length;k++){
+      const i=cells[k];
+      const x=i%nx-minX,z=((i/nx)|0)%nz-minZ,y=((i/layer)|0)-minY;
+      const j=(y*bz+z)*bx+x;
+      b.vox[j]=src.vox[i];
+      if(hasTint)b.tint[j]=src.tint[i];
+      if(hasDmg)b.dmg[j]=src.dmg[i];
+    }
+  }
   /* Copy an island of voxels out of a body into a new dynamic body. Every
      voxel keeps its world pose; velocity is the parent's rigid motion. */
   function releaseIsland(src,cells,context){
     const count=cells.length;
     if(!count)return null;
-    const nx=src.nx,nz=src.nz,layer=src.layer;
+    const {nx,nz,layer}=src;
     const whole=src.isStatic&&count===src.activeN;
-    if(src.isStatic){
-      checkDependentStructures(src,cells);
-      wakeRemovedVoxels(src,cells);
-    }
+    if(src.isStatic)checkDependentStructures(src,cells);
     if(count<=TINY_BODY_VOXELS||(dynamicBodies.length>=MAX_BODIES&&count<=24)){
+      if(src.isStatic)wakeRemovedVoxels(src,cells);
       for(const i of cells){
         voxelWorldCenter(src,i,tmpA);
         pointVelocity(src,tmpA,tmpB);
@@ -1346,11 +1542,8 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       if(whole)emptyStaticGrid(src);
       return null;
     }
-    let minX=Infinity,minY=Infinity,minZ=Infinity,maxX=-1,maxY=-1,maxZ=-1;
-    for(const i of cells){
-      const x=i%nx,z=((i/nx)|0)%nz,y=(i/layer)|0;
-      if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;if(z<minZ)minZ=z;if(z>maxZ)maxZ=z;
-    }
+    const {minX,minY,minZ,maxX,maxY,maxZ}=islandBounds(src,cells);
+    if(src.isStatic)wakeRemovedBounds(src,minX,minY,minZ,maxX,maxY,maxZ);
     const bx=maxX-minX+1,by=maxY-minY+1,bz=maxZ-minZ+1;
     const b=createBody(bx,by,bz,src.vs,false);
     b.ox=src.ox+minX;b.oy=src.oy+minY;b.oz=src.oz+minZ;
@@ -1362,17 +1555,7 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     const hasTint=!!src.tint,hasDmg=!!src.dmg;
     if(hasTint)b.tint=new Uint8Array(b.count);
     if(hasDmg)b.dmg=new Uint8Array(b.count);
-    if(whole&&b.count===src.count){
-      b.vox.set(src.vox);
-      if(hasTint)b.tint.set(src.tint);
-      if(hasDmg)b.dmg.set(src.dmg);
-    }else for(const i of cells){
-      const x=i%nx-minX,z=((i/nx)|0)%nz-minZ,y=((i/layer)|0)-minY;
-      const j=(y*bz+z)*bx+x;
-      b.vox[j]=src.vox[i];
-      if(hasTint)b.tint[j]=src.tint[i];
-      if(hasDmg)b.dmg[j]=src.dmg[i];
-    }
+    copyIsland(src,b,cells,minX,minY,minZ,whole);
     b.activeN=count;
     // Burning timber keeps its burn age and spread timers as it falls.
     if(src.fireCount)for(const fire of fires){
@@ -1400,7 +1583,9 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
     }
     const dustColor=src.isStatic&&count>600?dustColorFor(src,cells[0]):null;
     if(whole)emptyStaticGrid(src);
-    else for(const i of cells)detachVoxelSilently(src,i);
+    else if(src.isStatic&&count>=1024&&count>src.activeN*0.6)
+      removeLargeSection(src,cells,minX,minY,minZ,maxX,maxY,maxZ);
+    else for(let k=0;k<count;k++)detachVoxelSilently(src,cells[k]);
     if(src.isStatic)seedTopple(b,src,bx,by,bz);
     if(src.isStatic&&count>600&&!src.propRelease){
       tmpA.set(b.pos.x,src.origin.y+minY*vs,b.pos.z);
@@ -1471,8 +1656,13 @@ diffuseColor.rgb*=0.86+0.26*voxelNoise;`);
       cooldown:0,failures:0,total:0,designX:new Float32Array(nb),designY:new Float32Array(nb),
       designZ:new Float32Array(nb),designing:false,external:new Float32Array(bnx*bnz)};
     st.integrity=I;
+    sumIntegrity(st);
+  }
+  function sumIntegrity(st){
+    const I=st.integrity,{bnx,bnz}=I,B=INTEGRITY_BLOCK;
+    I.mass.fill(0);I.total=0;I.bondX.fill(0);I.bondY.fill(0);I.bondZ.fill(0);
     const vox=st.vox,nx=st.nx,ny=st.ny,nz=st.nz,layer=st.layer,vs=st.vs,vol=vs*vs*vs;
-    for(let y=0;y<ny;y++)for(let z=0;z<nz;z++)for(let x=0;x<nx;x++){
+    for(let y=0;y*layer<st.occupiedEnd;y++)for(let z=0;z<nz;z++)for(let x=0;x<nx;x++){
       const i=(y*nz+z)*nx+x,p=vox[i];if(!p)continue;
       const bi=(((y/B)|0)*bnz+((z/B)|0))*bnx+((x/B)|0);
       I.mass[bi]+=kindDensity[palKind[p]]*vol;I.total+=kindDensity[palKind[p]]*vol;
@@ -2798,23 +2988,76 @@ void main(){
   /* Split a body into all of its connected components. */
   function splitComponents(b,ctx){
     if(b.removed||b.isStatic||!b.activeN)return;
-    ensureMark(b);
-    const epoch=nextMarkEpoch(),mark=b.mark,vox=b.vox,nx=b.nx,ny=b.ny,nz=b.nz,layer=b.layer;
-    const components=[];
-    for(let s0=0;s0<vox.length;s0++){
-      if(!vox[s0]||mark[s0]===epoch)continue;
-      const cells=[s0];mark[s0]=epoch;
-      for(let q=0;q<cells.length;q++){
-        const i=cells[q],x=i%nx,z=((i/nx)|0)%nz,y=(i/layer)|0;
-        const t=k=>{if(vox[k]&&mark[k]!==epoch){mark[k]=epoch;cells.push(k);}};
-        if(x>0)t(i-1);if(x<nx-1)t(i+1);if(z>0)t(i-nx);if(z<nz-1)t(i+nx);if(y>0)t(i-layer);if(y<ny-1)t(i+layer);
-      }
-      components.push(cells);
+    ensureMark(b);reserveFlood(b.activeN);
+    const epoch=nextMarkEpoch(),mark=b.mark,components=[];
+    let used=0;
+    for(let k=0;k<b.indexCount&&used<b.activeN;k++){
+      const seed=b.occupied[k];if(mark[seed]===epoch)continue;
+      const start=used;
+      used=collectConnected(b,seed,epoch,start,false);
+      components.push(componentCells.subarray(start,used));
     }
     if(components.length<2)return;
     components.sort((a,c)=>c.length-a.length);
     for(let k=1;k<components.length;k++)releaseIsland(b,components[k],ctx);
     if(!b.removed&&b.massDirty)prepareDynamicAfterEdit(b);
+  }
+
+  const fractureSeeds=new Float64Array(7*3);
+  const fractureOffsets=new Int32Array(7);
+  let fractureLabels=new Uint8Array(4096),fractureCells=new Int32Array(4096);
+  function reserveFracture(n){
+    if(n<=fractureCells.length)return;
+    fractureLabels=new Uint8Array(n);fractureCells=new Int32Array(n);
+  }
+  function nearestSolid(b,point){
+    const {vs,nx,nz,layer,occupied,indexCount}=b;
+    let nearest=occupied[0],nd=Infinity;
+    for(let j=0;j<indexCount;j++){
+      const i=occupied[j];
+      const dx=(i%nx+0.5)*vs-point.x,dy=((i/layer|0)+0.5)*vs-point.y,dz=(((i/nx)|0)%nz+0.5)*vs-point.z;
+      const d=dx*dx+dy*dy+dz*dz;if(d<nd){nd=d;nearest=i;}
+    }
+    return nearest;
+  }
+  function labelFractures(b,pieces){
+    const {vs,nx,nz,layer,occupied,indexCount}=b,seeds=fractureSeeds;
+    for(let j=0;j<indexCount;j++){
+      const i=occupied[j],x=(i%nx+0.5)*vs,y=((i/layer|0)+0.5)*vs,z=(((i/nx)|0)%nz+0.5)*vs;
+      let bestK=0,bestD=Infinity;
+      for(let k=0;k<pieces;k++){
+        const dx=x-seeds[k*3],dy=y-seeds[k*3+1],dz=z-seeds[k*3+2];
+        const dist=dx*dx+dy*dy+dz*dz;
+        // Jitter is bounded. Distant seeds cannot win even at its minimum.
+        if(dist-1.5*vs*vs>bestD)continue;
+        const d=dist+(hash01(i*13+k*7919)-0.5)*vs*vs*3;
+        if(d<bestD){bestD=d;bestK=k;}
+      }
+      fractureLabels[j]=bestK;fractureOffsets[bestK]++;
+    }
+  }
+  // Stable counting sort into one reusable array. Each piece is a view,
+  // so a shattering tower needs no growing arrays of boxed cell indices.
+  function fractureGroups(b,point,pieces){
+    const {vs,nx,nz,layer,occupied,indexCount}=b;
+    reserveFracture(indexCount);
+    for(let k=0;k<pieces;k++){
+      const i=k===0?nearestSolid(b,point):occupied[floor(rand()*indexCount)];
+      fractureSeeds[k*3]=(i%nx+0.5)*vs;
+      fractureSeeds[k*3+1]=((i/layer|0)+0.5)*vs;
+      fractureSeeds[k*3+2]=(((i/nx)|0)%nz+0.5)*vs;
+    }
+    fractureOffsets.fill(0);
+    labelFractures(b,pieces);
+    const groups=[];
+    let offset=0;
+    for(let k=0;k<pieces;k++){
+      const next=offset+fractureOffsets[k];
+      groups.push(fractureCells.subarray(offset,next));
+      fractureOffsets[k]=offset;offset=next;
+    }
+    for(let j=0;j<indexCount;j++)fractureCells[fractureOffsets[fractureLabels[j]]++]=occupied[j];
+    return groups.sort((a,c)=>c.length-a.length);
   }
 
   /* Brittle fracture: a masonry section that hits hard cracks into several
@@ -2828,30 +3071,8 @@ void main(){
     if(kind===KIND.GLASS){shatterBodyToDebris(b,2);removeDynamicBody(b,false);return true;}
     const pieces=clamp(Math.round(2+Math.log2(1+energy/(work*0.08))),2,7);
     bodyLocalPoint(b,point.x,point.y,point.z,tmpD);
-    const vs=b.vs,nx=b.nx,nz=b.nz,layer=b.layer,vox=b.vox;
-    /* Seeds: one at the impact, the rest spread through the body. */
-    const solid=[];for(let i=0;i<vox.length;i++)if(vox[i])solid.push(i);
-    const seeds=[];
-    const seedAt=i=>{seeds.push((i%nx+0.5)*vs,((i/layer|0)+0.5)*vs,(((i/nx)|0)%nz+0.5)*vs);};
-    let nearest=solid[0],nd=Infinity;
-    for(const i of solid){
-      const dx=(i%nx+0.5)*vs-tmpD.x,dy=((i/layer|0)+0.5)*vs-tmpD.y,dz=(((i/nx)|0)%nz+0.5)*vs-tmpD.z;
-      const d=dx*dx+dy*dy+dz*dz;if(d<nd){nd=d;nearest=i;}
-    }
-    seedAt(nearest);
-    for(let k=1;k<pieces;k++)seedAt(solid[floor(rand()*solid.length)]);
-    const groups=Array.from({length:pieces},()=>[]);
-    for(const i of solid){
-      const x=(i%nx+0.5)*vs,y=((i/layer|0)+0.5)*vs,z=(((i/nx)|0)%nz+0.5)*vs;
-      let bestK=0,bestD=Infinity;
-      for(let k=0;k<pieces;k++){
-        const dx=x-seeds[k*3],dy=y-seeds[k*3+1],dz=z-seeds[k*3+2];
-        const d=dx*dx+dy*dy+dz*dz+(hash01(i*13+k*7919)-0.5)*vs*vs*3;
-        if(d<bestD){bestD=d;bestK=k;}
-      }
-      groups[bestK].push(i);
-    }
-    groups.sort((a,c)=>c.length-a.length);
+    const first=b.occupied[0];
+    const groups=fractureGroups(b,tmpD,pieces);
     const sep=min(3,0.6+sqrt(energy/max(1,b.mass))*0.25);
     const parts=[];
     for(let k=1;k<groups.length;k++){
@@ -2872,7 +3093,7 @@ void main(){
       piece.fractureCooldown=0.6;
       splitComponents(piece,null);
     }
-    emitCollapseDust(point,Math.cbrt(energy/1000),dustColorFor(b,solid[0]||0));
+    emitCollapseDust(point,Math.cbrt(energy/1000),dustColorFor(b,first));
     return true;
   }
 
@@ -2888,7 +3109,7 @@ void main(){
      other impact. Part of each crushed layer spills out as rubble chunks so
      a collapse leaves a pile rather than only dust. */
   const CRUSH_WORK=0.3,RUBBLE_PER_CRUSH=5;
-  const crushRubble=[];
+  const crushRubble=[],crushWork=new Float64Array(KIND_PROPS.length);
   let crushDepth=new Float64Array(4096);
   function crushBody(b,im,nx,ny,nz,share){
     const vs=b.vs,energy=im.energy*share;
@@ -2900,22 +3121,24 @@ void main(){
     const lnx=R[0]*nx+R[3]*ny+R[6]*nz,lny=R[1]*nx+R[4]*ny+R[7]*nz,lnz=R[2]*nx+R[5]*ny+R[8]*nz;
     const vox=b.vox,bnx=b.nx,bnz=b.nz,layer=b.layer;
     let lo=Infinity,hi=-Infinity;
-    const proj=i=>((i%bnx)+0.5)*lnx+(((i/layer)|0)+0.5)*lny+((((i/bnx)|0)%bnz)+0.5)*lnz;
+    const indices=b.occupied,count=b.indexCount;
     if(crushDepth.length<vox.length)crushDepth=new Float64Array(vox.length);
-    for(let i=0;i<vox.length;i++){
-      if(!vox[i])continue;
-      const p=crushDepth[i]=proj(i);if(p<lo)lo=p;if(p>hi)hi=p;
+    for(let k=0;k<count;k++){
+      const i=indices[k];
+      const p=crushDepth[i]=((i%bnx)+0.5)*lnx+(((i/layer)|0)+0.5)*lny+((((i/bnx)|0)%bnz)+0.5)*lnz;
+      if(p<lo)lo=p;if(p>hi)hi=p;
     }
     const bins=max(1,Math.ceil(hi-lo)+1);
     if(crushHist.length<bins){
       crushHist=new Int32Array(bins*2);crushCost=new Float64Array(bins*2);
     }
     crushHist.fill(0,0,bins);crushCost.fill(0,0,bins);
-    for(let i=0;i<vox.length;i++){
-      const p=vox[i];if(!p)continue;
+    for(let k=1;k<crushWork.length;k++)crushWork[k]=voxelWork(k,vs);
+    for(let k=0;k<count;k++){
+      const i=indices[k],p=vox[i];
       const layer=(crushDepth[i]-lo)|0;
       crushHist[layer]++;
-      crushCost[layer]+=voxelWork(palKind[p],vs);
+      crushCost[layer]+=crushWork[palKind[p]];
     }
     // Shearing a slab off sparse columns costs less than crushing the
     // same slab backed by solid material. Charge for the bearing fraction
@@ -2933,7 +3156,10 @@ void main(){
     /* Rubble: a few cube neighbourhoods of the crushed layers break away. */
     let rubble=0;
     crushRubble.length=0;
-    for(let i=0;i<vox.length;i++)if(vox[i]&&crushDepth[i]-lo<cutoff)crushRubble.push(i);
+    for(let k=0;k<count;k++){
+      const i=indices[k];
+      if(crushDepth[i]-lo<cutoff)crushRubble.push(i);
+    }
     if(dynamicBodies.length<MAX_BODIES-60){
       const reach=max(1,Math.round(0.45/vs));
       for(let p=0;p<RUBBLE_PER_CRUSH&&crushRubble.length;p++){
@@ -3124,23 +3350,30 @@ void main(){
   const cornerCounts=new Int32Array(4);
   const POPCOUNT6=new Uint8Array(64);
   for(let m=0;m<64;m++){let c=0;for(let b=0;b<6;b++)if(m&(1<<b))c++;POPCOUNT6[m]=c;}
+  function reserveCorners(n){
+    if(cornerMask.length>=n)return;
+    cornerMask=new Uint8Array(n);
+    for(let c=1;c<=3;c++)cornerClasses[c]=new Int32Array(n);
+  }
+  function markFace(i,u,v,bit){
+    cornerMask[i]|=bit;cornerMask[i+u]|=bit;
+    cornerMask[i+v]|=bit;cornerMask[i+u+v]|=bit;
+  }
   function buildBodyPoints(b){
     const nx=b.nx,ny=b.ny,nz=b.nz,vox=b.vox,layer=b.layer;
     const cx1=nx+1,cy1=ny+1,cornerCount=cx1*cy1*(nz+1);
-    if(cornerMask.length<cornerCount){
-      cornerMask=new Uint8Array(cornerCount*2);
-      for(let c=1;c<=3;c++)cornerClasses[c]=new Int32Array(cornerMask.length);
-    }
-    else cornerMask.fill(0,0,cornerCount);
-    const mark=(x,y,z,bit)=>{cornerMask[(z*cy1+y)*cx1+x]|=bit;};
-    for(let y=0;y<ny;y++)for(let z=0;z<nz;z++)for(let x=0;x<nx;x++){
-      const i=(y*nz+z)*nx+x;if(!vox[i])continue;
-      if(x===0||!vox[i-1]){mark(x,y,z,1);mark(x,y+1,z,1);mark(x,y,z+1,1);mark(x,y+1,z+1,1);}
-      if(x===nx-1||!vox[i+1]){mark(x+1,y,z,2);mark(x+1,y+1,z,2);mark(x+1,y,z+1,2);mark(x+1,y+1,z+1,2);}
-      if(y===0||!vox[i-layer]){mark(x,y,z,4);mark(x+1,y,z,4);mark(x,y,z+1,4);mark(x+1,y,z+1,4);}
-      if(y===ny-1||!vox[i+layer]){mark(x,y+1,z,8);mark(x+1,y+1,z,8);mark(x,y+1,z+1,8);mark(x+1,y+1,z+1,8);}
-      if(z===0||!vox[i-nx]){mark(x,y,z,16);mark(x+1,y,z,16);mark(x,y+1,z,16);mark(x+1,y+1,z,16);}
-      if(z===nz-1||!vox[i+nx]){mark(x,y,z+1,32);mark(x+1,y,z+1,32);mark(x,y+1,z+1,32);mark(x+1,y+1,z+1,32);}
+    reserveCorners(cornerCount);
+    cornerMask.fill(0,0,cornerCount);
+    const row=cx1,plane=cx1*cy1,indices=b.occupied;
+    for(let k=0;k<b.indexCount;k++){
+      const i=indices[k],x=i%nx,y=(i/layer)|0,z=((i/nx)|0)%nz;
+      const c=(z*cy1+y)*cx1+x;
+      if(!x||!vox[i-1])markFace(c,row,plane,1);
+      if(x===nx-1||!vox[i+1])markFace(c+1,row,plane,2);
+      if(!y||!vox[i-layer])markFace(c,1,plane,4);
+      if(y===ny-1||!vox[i+layer])markFace(c+row,1,plane,8);
+      if(!z||!vox[i-nx])markFace(c,1,row,16);
+      if(z===nz-1||!vox[i+nx])markFace(c+plane,1,row,32);
     }
     cornerCounts.fill(0);
     for(let k=0;k<cornerCount;k++){
@@ -3335,9 +3568,8 @@ void main(){
     let mu=0,rest=0,muN=0;
     for(let k=0;k<n;k++){
       const x=W[k*3],y=W[k*3+1],z=W[k*3+2];
-      const rx=x-px,ry=y-py,rz=z-pz;
-      const vx=v.x+w.y*rz-w.z*ry,vy=v.y+w.z*rx-w.x*rz,vz=v.z+w.x*ry-w.y*rx;
       if(nearGround&&y<groundY){
+        const vy=v.y+w.z*(x-px)-w.x*(z-pz);
         pushRaw(x,y,z,0,1,0,groundY-y,vy,null,-1);
         mu+=0.8;rest+=0.08;muN++;
         continue;
@@ -3349,6 +3581,8 @@ void main(){
         if(x>=st.minX&&x<st.maxX&&y>=st.minY&&y<st.maxY&&z>=st.minZ&&z<st.maxZ){inside=true;break;}
       }
       if(!inside)continue;
+      const rx=x-px,ry=y-py,rz=z-pz;
+      const vx=v.x+w.y*rz-w.z*ry,vy=v.y+w.z*rx-w.x*rz,vz=v.z+w.x*ry-w.y*rx;
       const depth=staticPointPenetration(x,y,z,vx,vy,vz);
       if(depth<0)continue;
       const nxv=escape.nx,nyv=escape.ny,nzv=escape.nz;
@@ -4328,6 +4562,18 @@ void main(){
     integrityQueue.clear();
     for(const st of structures)if(st.integrity)st.integrity.queued=false;
     flushRenderQueue(Infinity,Infinity);
+    // Reserve one reusable workspace for the largest possible release
+    // during world cooking. Later procedural additions grow it on demand.
+    let cells=0,height=0,corners=0,volume=0;
+    for(const st of structures){
+      if(!st.activeN)continue;
+      batchStaticChunks(st);
+      cells=max(cells,st.activeN);height=max(height,st.ny);
+      corners=max(corners,(st.nx+1)*(st.ny+1)*(st.nz+1));
+      volume=max(volume,st.count);
+    }
+    reserveSearch(cells,height);reserveFlood(cells);reserveFracture(cells);reserveCorners(corners);
+    if(volume>crushDepth.length)crushDepth=new Float64Array(volume);
     syncVisuals();
   }
   /* Body-local attachment helpers (used by planted charges). Static bodies

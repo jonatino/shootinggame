@@ -295,6 +295,7 @@ function pairFriction(a,b,fallback){
 function activateChunk(c,epicenter,blastForce,directHit,failureDir){
   const ud=c.userData;
   if(ud.kind==='cell'){
+    c.matrixAutoUpdate=true;
     setFractureClimbProxy(c,false);
     exposeCellClimbNeighbors(c);
     retireCellShell(c);

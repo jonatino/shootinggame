@@ -173,3 +173,26 @@ test('releasing rubble preserves the static camera grid and rays follow physics 
   })()`);
   assert.ok(result.clean&&result.empty&&result.travel>3&&result.hit,JSON.stringify(result));
 });
+
+test('rapid fire retains every live impact and muzzle particle in two instanced draws',()=>{
+  const runtime=createRuntime({gameplay:true,seed:918});
+  const result=runtime.json(`(()=>{
+    const p=V(3,10,5);
+    for(let i=0;i<20;i++){
+      spawnMuzzle(p,V(0,0,-1));spawnImpact(p,UP,i%2?0xff0000:0x00ff00);
+    }
+    updateParticles(1/120);
+    const counts=[muzzleBatch.mesh.count,impactBatch.mesh.count];
+    const colors=impactBatch.colors.array,matrices=impactBatch.mesh.instanceMatrix.array;
+    const matched=particles.filter(p=>p.batch===impactBatch).reverse().every((p,i)=>
+      Math.abs(p.position.y-matrices[i*16+13])<1e-5&&Math.abs(p.scale.x-matrices[i*16])<1e-5&&
+      Math.abs(p.userData.life/p.userData.lifeMax*0.7-colors[4*i+3])<1e-5&&
+      colors[i*4]===p.color.r&&colors[i*4+1]===p.color.g);
+    updateParticles(1);
+    const expired=[particles.length,muzzleBatch.mesh.count,impactBatch.mesh.count,flashPool.length];
+    for(let i=0;i<50;i++)spawnImpact(p,UP,0xffaa00);
+    updateParticles(1/120);
+    return {counts,matched,expired,live:impactBatch.mesh.count,upload:impactBatch.colors.updateRange.count};
+  })()`);
+  assert.deepEqual(result,{counts:[60,120],matched:true,expired:[0,0,0,180],live:260,upload:1040});
+});

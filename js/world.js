@@ -656,6 +656,9 @@ for(const [x,z,hh,c] of [[-8,-21,3.6,1.7],[28,13,3.2,1.5],[-24,34,4,1.9],[8,31,3
 
 const enemies=[];
 const actorVoxelGeometry=new THREE.BoxGeometry(1,1,1);
+// Three r128 checks the shared geometry sphere for instanced meshes. Fit
+// every part in its own pivot frame and retain the unit cube for raycasts.
+actorVoxelGeometry.computeBoundingSphere();
 const actorVoxelMaterial=new THREE.MeshLambertMaterial({color:0xffffff});
 const actorVoxelDummy=new THREE.Object3D();
 function addActorVoxelPart(actor,name,parent,pivot,center,size,color,cell,shape){
@@ -676,9 +679,12 @@ function addActorVoxelPart(actor,name,parent,pivot,center,size,color,cell,shape)
     cells.push(V(px,py,pz));
   }
   const mesh=new THREE.InstancedMesh(actorVoxelGeometry,actorVoxelMaterial,cells.length);
-  mesh.castShadow=true;mesh.receiveShadow=false;mesh.frustumCulled=false;
+  mesh.castShadow=true;mesh.receiveShadow=false;mesh.frustumCulled=true;
+  mesh.matrixAutoUpdate=false;mesh.updateMatrix();
   const base=new THREE.Color(color),colors=[];
   for(let i=0;i<cells.length;i++){
+    const bound=actorVoxelGeometry.boundingSphere;
+    bound.radius=Math.max(bound.radius,cells[i].length()+cell*0.46*Math.sqrt(3));
     actorVoxelDummy.position.copy(cells[i]);actorVoxelDummy.quaternion.identity();
     actorVoxelDummy.scale.setScalar(cell*0.92);actorVoxelDummy.updateMatrix();
     mesh.setMatrixAt(i,actorVoxelDummy.matrix);

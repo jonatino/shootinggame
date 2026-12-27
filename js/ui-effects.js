@@ -163,6 +163,7 @@ function updateParticles(dt){
     if(muzzleLight.life<=0){muzzleLight.intensity=0;}
     else muzzleLight.intensity=Math.max(0,muzzleLight.intensity-dt*40);
   }
+  muzzleBatch.mesh.count=impactBatch.mesh.count=0;
   for(let i=particles.length-1;i>=0;i--){
     const p=particles[i];
     p.userData.life-=dt;
@@ -171,16 +172,16 @@ function updateParticles(dt){
       p.position.addScaledVector(p.userData.vel,dt);
     }
     const k=p.userData.life/p.userData.lifeMax;
-    p.material.opacity=Math.max(0,k*(p.userData.opacityScale===undefined?0.7:p.userData.opacityScale));
+    const opacity=Math.max(0,k*(p.userData.opacityScale===undefined?0.7:p.userData.opacityScale));
     const baseScale=p.userData.baseScale===undefined?1:p.userData.baseScale;
     if(!p.userData.staticScale)p.scale.setScalar(baseScale*(0.6+(1-k)*1.2));
     if(p.userData.life<=0||p.position.y<0){
-      scene.remove(p);
-      if(!SHARED_GEO.has(p.geometry))p.geometry.dispose();
-      releaseParticleMaterial(p);
+      releaseParticle(p);
       particles.splice(i,1);
-    }
+    }else if(p.batch)writeFlash(p,opacity);
+    else p.material.opacity=opacity;
   }
+  uploadFlashes(muzzleBatch);uploadFlashes(impactBatch);
 }
 
 const enemyTracerDirection=V();

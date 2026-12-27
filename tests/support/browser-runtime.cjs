@@ -34,7 +34,7 @@ function findBrowserExecutable() {
   return executable;
 }
 
-async function openGamePage({seed,voxelSourcePath,gameLoopSourcePath,scriptSourceRoot}={}) {
+async function openGamePage({seed,voxelSourcePath,gameLoopSourcePath,scriptSourceRoot,fixedPose=false}={}) {
   const server = await startStaticServer(projectRoot);
   let browser;
   try {
@@ -58,8 +58,22 @@ async function openGamePage({seed,voxelSourcePath,gameLoopSourcePath,scriptSourc
       if (message.type() === 'error') errors.push(message.text());
     });
     const localThree = require.resolve('three/build/three.min.js');
+    // Three generates random UUIDs for meshes, buffers and materials. A
+    // renderer change must not alter the next shot's spread or fracture
+    // seeds in a benchmark. Give the local library its own random stream,
+    // as in the CPU harness, leaving gameplay on the seeded page stream.
+    const library = seed === undefined ? {path: localThree} : {
+      body: `(function(Math) {
+        let state = ${seed >>> 0};
+        Math.random = () => {
+          state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+          return state / 4294967296;
+        };
+        ${fs.readFileSync(localThree, 'utf8')}
+      }).call(window, Object.create(Math));`
+    };
     await page.route('https://cdnjs.cloudflare.com/**/three.min.js', route => route.fulfill({
-      path: localThree,
+      ...library,
       contentType: 'text/javascript; charset=utf-8'
     }));
     if(scriptSourceRoot)await page.route(`${server.origin}/**/*.js*`,route=>{
@@ -76,6 +90,16 @@ async function openGamePage({seed,voxelSourcePath,gameLoopSourcePath,scriptSourc
     if(gameLoopSourcePath)await page.route('**/js/game-loop.js*',route=>route.fulfill({
       path:path.resolve(gameLoopSourcePath),contentType:'text/javascript; charset=utf-8'
     }));
+    if(fixedPose){
+      // The gun fires from the animated muzzle. Drive breathing and sway
+      // from the replay tick while keeping real CPU and render clocks.
+      const rig=fs.readFileSync(path.resolve(scriptSourceRoot||projectRoot,'js/player-character.js'),'utf8');
+      const body=rig.replace('const now=performance.now()/1000;', 'const now=simulationTicks/120;');
+      if(body===rig)throw new Error('Player animation clock changed. Update the fixed replay.');
+      await page.route('**/js/player-character.js*',route=>route.fulfill({
+        body,contentType:'text/javascript; charset=utf-8'
+      }));
+    }
     const startedAt = performance.now();
     await page.goto(`${server.origin}/index.html`, {waitUntil: 'domcontentloaded'});
     await page.waitForFunction(() => {

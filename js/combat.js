@@ -455,23 +455,21 @@ function spawnMuzzle(start,dir){
   muzzleLight.intensity=3.5;
   muzzleLight.life=0.05;
   for(let i=0;i<3;i++){
-    const f=makeParticleMesh(geoFire,'fire',0xffc46a);
+    const f=acquireFlash(muzzleBatch,0xffc46a);
     f.scale.setScalar(0.65+Math.random()*0.45);
     f.position.copy(start).addScaledVector(dir,0.35+Math.random()*0.3);
-    f.userData.vel=V(rand(-0.6,0.6),rand(-0.4,0.8),rand(-0.6,0.6));
+    f.userData.vel.set(rand(-0.6,0.6),rand(-0.4,0.8),rand(-0.6,0.6));
     f.userData.life=0.06+Math.random()*0.05;f.userData.lifeMax=f.userData.life;
-    scene.add(f);
     addParticle(f);
   }
 }
 function spawnImpact(point,normal,color){
   for(let i=0;i<6;i++){
-    const p=makeParticleMesh(geoImpact,'impact',color||0xffd9a0);
+    const p=acquireFlash(impactBatch,color||0xffd9a0);
     p.scale.setScalar(0.7+Math.random()*0.65);
     p.position.copy(point);
-    p.userData.vel=V(rand(-2,2),rand(0,2.5),rand(-2,2)).normalize().multiplyScalar(2+Math.random()*3);
+    p.userData.vel.set(rand(-2,2),rand(0,2.5),rand(-2,2)).normalize().multiplyScalar(2+Math.random()*3);
     p.userData.life=0.25+Math.random()*0.2;p.userData.lifeMax=p.userData.life;
-    scene.add(p);
     addParticle(p);
   }
 }
