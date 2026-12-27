@@ -196,3 +196,40 @@ test('entry, safe exit, blocked doors and respawn preserve vehicle ownership',()
     for(const [key,value] of Object.entries(result))assert.equal(value,true,key);
   }finally{runtime.close();}
 });
+
+test('batched track voxels follow each pivot and vehicle culling bounds contain every cell',()=>{
+  const runtime=createRuntime({gameplay:true,seed:1714});
+  const result=runtime.json(`(()=>{
+    let outside=0,batches=0,checked=0,error=0;
+    const matrix=new THREE.Matrix4(),p=V(),expected=V();
+    for(const type of ['humvee','bradley','abrams','blackhawk','f35']){
+      const v=createVehicle(type,0,0),eq=v.equipment;
+      v.body.angVel.y=0.65;
+      animateMilitaryVehicle(v,0.42,4.3);v.mesh.updateMatrixWorld(true);
+      v.mesh.traverse(mesh=>{
+        if(!mesh.userData.militaryVoxels)return;
+        const sphere=mesh.geometry.boundingSphere;
+        if(!mesh.frustumCulled||!sphere){outside++;return;}
+        if(mesh===eq.trackMesh)batches++;
+        for(let i=0;i<mesh.count;i++){
+          mesh.getMatrixAt(i,matrix);p.setFromMatrixPosition(matrix);
+          // Test the actual outermost cube corner. For rotating links use
+          // the sphere enclosing the cell throughout the whole turn.
+          const half=mesh.userData.voxelSize*0.48,c=sphere.center;
+          const far=mesh===eq.trackMesh?p.distanceTo(c)+half*Math.sqrt(3):
+            Math.hypot(Math.abs(p.x-c.x)+half,Math.abs(p.y-c.y)+half,Math.abs(p.z-c.z)+half);
+          if(far>sphere.radius+1e-5)outside++;
+          if(mesh!==eq.trackMesh)continue;
+          const cells=eq.trackCells,link=eq.tracks[Math.floor(i/cells.length)];
+          expected.copy(cells[i%cells.length]).applyMatrix4(link.mesh.matrixWorld);
+          error=Math.max(error,p.applyMatrix4(mesh.matrixWorld).distanceTo(expected));
+          checked++;
+        }
+      });
+    }
+    return {outside,batches,checked,error};
+  })()`);
+  assert.equal(result.outside,0);
+  assert.equal(result.batches,2);
+  assert.ok(result.checked>4000&&result.error<1e-5,JSON.stringify(result));
+});

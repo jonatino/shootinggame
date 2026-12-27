@@ -42,9 +42,18 @@ test('repeated destruction remains finite and bounded in the authored world',t=>
     }
   `);
   const timings=[];
+  let previous=runtime.evaluate('voxelPhysics.stats()'),peakRemeshes=0;
+  let largestRelease={voxels:0};
   for(let frame=0;frame<240;frame++){
     const start=performance.now();runtime.evaluate(`stressFrame(${frame})`);
     timings.push(performance.now()-start);
+    // Count work separately so a faster machine cannot conceal a return
+    // to rebuilding an entire skyscraper on the frame its footing fails.
+    const current=runtime.evaluate('voxelPhysics.stats()');
+    const remeshes=current.remeshes-previous.remeshes,voxels=previous.voxels-current.voxels;
+    peakRemeshes=Math.max(peakRemeshes,remeshes);
+    if(voxels>largestRelease.voxels)largestRelease={frame,voxels,remeshes,cpuMs:timings[frame]};
+    previous=current;
   }
   const state=runtime.json(`({
     removed:stressBefore-voxelPhysics.stats().voxels,
@@ -58,6 +67,8 @@ test('repeated destruction remains finite and bounded in the authored world',t=>
       Array.from(voxelPhysics.debrisMesh.instanceMatrix.array).every(Number.isFinite)
   })`);
   assert.ok(state.removed>100);
+  assert.ok(largestRelease.voxels>10000,'expected a tower-scale release');
+  assert.ok(peakRemeshes<=32,`built ${peakRemeshes} render chunks in one frame`);
   assert.equal(state.finite,true);
   assert.equal(state.ticks,480);
   assert.ok(state.legacyBodies<=300);
@@ -68,7 +79,7 @@ test('repeated destruction remains finite and bounded in the authored world',t=>
   assert.ok(state.rockets<=48);
   assert.deepEqual(runtime.errors,[]);
   timings.sort((a,b)=>a-b);
-  const report={seed:804,frames:240,simulationSeconds:4,
+  const report={seed:804,frames:240,simulationSeconds:4,peakRemeshes,largestRelease,
     cpuFrameMs:{median:timings[120],p95:timings[228],max:timings[239]},state};
   fs.mkdirSync(path.join(projectRoot,'test-results'),{recursive:true});
   fs.writeFileSync(path.join(projectRoot,'test-results','astra-stress.json'),JSON.stringify(report,null,2));

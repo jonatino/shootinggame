@@ -128,3 +128,48 @@ test('a resting chip cannot regenerate a full destroyed building voxel',()=>{
   assert.equal(result.regenerated,false);
   assert.ok(result.voxels<64);
 });
+
+test('long diagonal shots keep every occluder on the ray and skip the corners of its enclosing rectangle',()=>{
+  const runtime=createRuntime({seed:916});
+  const result=runtime.json(`(()=>{
+    const targets=[];
+    for(let x=-4;x<=4;x++)for(let z=-4;z<=4;z++)
+      targets.push(__addBox({center:[8*x,1,8*z],size:[1.5,2,1.5]}));
+    const ray=new THREE.Raycaster();
+    let missed=0,hits=0,peak=0;
+    for(let n=0;n<48;n++){
+      const angle=n*Math.PI/24;
+      const from=V(Math.cos(angle)*60,1,Math.sin(angle)*60);
+      const dir=V(-from.x,0,-from.z).normalize();
+      ray.set(from,dir);ray.far=120;
+      const candidates=getCameraOccluderCandidates(from,dir,ray.far);
+      const reference=ray.intersectObjects(targets,false);
+      hits+=reference.length;
+      for(const h of reference)if(!candidates.includes(h.object))missed++;
+      peak=Math.max(peak,candidates.length);
+    }
+    return {hits,missed,peak};
+  })()`);
+  assert.ok(result.hits>120,JSON.stringify(result));
+  assert.equal(result.missed,0);
+  assert.ok(result.peak<50,JSON.stringify(result));
+});
+
+test('releasing rubble preserves the static camera grid and rays follow physics between renders',()=>{
+  const runtime=createRuntime({seed:917});
+  const result=runtime.json(`(()=>{
+    const st=voxelPhysics.registerBuilding({x:0,y:10,z:0,width:1,height:1,depth:1,
+      voxelSize:0.25,shape:'solid',anchorBase:false,simulateLoads:false});
+    getCameraOccluderCandidates(V(0,10,4),V(0,0,-1),10);
+    voxelPhysics.update(1/60,true);
+    const clean=!cameraOccluderGridDirty,b=voxelPhysics.chunks[0];
+    voxelPhysics.syncVisuals();b.vel.x=24;
+    for(let i=0;i<10;i++)voxelPhysics.update(1/60,true);
+    const dir=V(0,0,-1),from=b.pos.clone().add(V(0,0,4));
+    const nearby=getCameraOccluderCandidates(from,dir,10);
+    const ray=new THREE.Raycaster(from,dir,0,10);
+    return {clean,empty:!st.activeN,travel:b.pos.x-b.mesh.position.x,
+      hit:ray.intersectObjects(nearby,false).some(h=>h.object===b.mesh)};
+  })()`);
+  assert.ok(result.clean&&result.empty&&result.travel>3&&result.hit,JSON.stringify(result));
+});

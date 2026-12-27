@@ -94,6 +94,8 @@ weapons are decorative. The guarded browser replay also saves
 `test-results/military-fleet.png`.
 Track tests also check opposite belt travel during pivot turns. Flight checks
 cover engine spool-up and automatic F-35 landing-gear retraction/deployment.
+The culling test checks every military voxel against its assembly's bounding
+sphere and compares each batched belt cell with the individual link transform.
 The browser replay saves close-up Humvee, Abrams, Black Hawk and F-35 views.
 Military visual regressions require the old solid drawing surfaces to be hidden
 and 6,000–25,000 exposed voxel instances per model, with a maximum 10 cm cell
@@ -112,9 +114,10 @@ complete fixed ticks and discards overdue work without banking a catch-up burst.
 The physics-refinement scenarios cover camera wall retraction, slope and
 headroom limits, audio/randomness isolation, projectile visual recycling, pickup
 reach and visibility, and prevention of destroyed building voxels regenerating
-from resting chips.
+from resting chips. Long diagonal shots are checked against exhaustive hits.
+Moving targets use their current physics pose between visual updates.
 
-The voxel engine has four CPU suites. `tests/support/voxel-runtime.cjs` loads a
+The voxel engine tests use `tests/support/voxel-runtime.cjs` to load a
 fresh engine instance (`subject`) beside the tiny world, with optional sandbox
 probes. One probe disables sleeping, which proves that piles come to rest through
 contact forces alone.
@@ -156,6 +159,13 @@ contact forces alone.
   - fire spreading through timber and burning it away while brick survives
   - a heavy block smashing through a timber floor that a light one does not
     damage
+- **Release and presentation** (`voxel-release.test.cjs`)
+  - detached walls keeping their meshes, with correct cut faces at chunk seams
+  - immediate collider removal and wake-up when a supporting slab falls
+  - rubble sleeping through a hollow frame passing around it
+  - burning timber keeping its fire and newly detached pieces taking one blast impulse
+  - shrinking collision bounds as layers break away
+  - coalesced mesh rebuilds and partial uploads of live debris instances
 - **Gameplay** (through the real combat and character code):
   - standing on rubble and being pushed out of it
   - crush damage from a falling section
@@ -174,15 +184,19 @@ The full-world test cooks every authored structure, then checks that:
 - climb probes do bounded voxel ray work
 
 The stress test cuts a tower's support course with real cannon damage plus
-secondary blasts, and checks finite state and every engine budget. The guarded
-browser replay renders a cannon breach of the Northwest Spire before, during
-and after the collapse.
+secondary blasts. It records the largest one-frame loss of static voxels and
+the peak number of rebuilt render chunks in `test-results/astra-stress.json`.
+The replay must release over 10,000 voxels in one frame and rebuild at most
+32 render chunks per frame. In play, visual work also yields after about 3 ms,
+checked between chunks. Collisions and ray queries see damage immediately.
+The guarded browser replay renders the Northwest Spire before, during and after
+the collapse. A first-shot test verifies that the muzzle flash reuses the lit
+shaders compiled before firing.
 
 Browser checks exercise both denied and simulated pointer lock, actual settings
 controls, Escape, focus loss, and rendering. They save menu and game screenshots
 under `test-results/`. Stress timings exclude WebGL/GPU work and deliberately have
-no hardware-dependent pass threshold; finite state and physics pool limits are
-the assertions. Run `npm run test:stress` alone when its timings matter, since
+no hardware-dependent pass threshold. Run `npm run test:stress` alone when its timings matter, since
 other suites share the CPU during `test:all`.
 
 ## System mouse isolation

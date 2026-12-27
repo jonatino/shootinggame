@@ -445,18 +445,15 @@ function explode(epicenter,blastProfile){
   camShake=Math.min(0.6,camShake+0.5);
 }
 
-let muzzleLight=null;
-function ensureMuzzleLight(){
-  if(muzzleLight)return muzzleLight;
-  muzzleLight=new THREE.PointLight(0xffc46a,0,14,2);
-  scene.add(muzzleLight);
-  return muzzleLight;
-}
+// Three compiles lit materials for the number of lights in the scene.
+// Include the muzzle flash in the loading frame so the first shot only
+// changes uniforms, even when it hits a building and starts a collapse.
+const muzzleLight=new THREE.PointLight(0xffc46a,0,14,2);
+scene.add(muzzleLight);
 function spawnMuzzle(start,dir){
-  const ml=ensureMuzzleLight();
-  ml.position.copy(start).addScaledVector(dir,0.4);
-  ml.intensity=3.5;
-  ml.life=0.05;
+  muzzleLight.position.copy(start).addScaledVector(dir,0.4);
+  muzzleLight.intensity=3.5;
+  muzzleLight.life=0.05;
   for(let i=0;i<3;i++){
     const f=makeParticleMesh(geoFire,'fire',0xffc46a);
     f.scale.setScalar(0.65+Math.random()*0.45);

@@ -217,19 +217,26 @@ function isCameraDynamicOccluder(mesh){
 function cameraOccluderGridKey(x,z){return x+'_'+z;}
 function addOccluder(mesh){
   if(!mesh)return mesh;
-  if(occluders.indexOf(mesh)<0){
+  const dynamic=isCameraDynamicOccluder(mesh),known=occluders.indexOf(mesh)>=0;
+  if(!known){
     occluders.push(mesh);
-    cameraOccluderGridDirty=true;
+    if(!dynamic)cameraOccluderGridDirty=true;
   }
-  if(isCameraDynamicOccluder(mesh)&&cameraDynamicOccluders.indexOf(mesh)<0)
+  if(dynamic&&cameraDynamicOccluders.indexOf(mesh)<0){
+    // A previously static fragment may still have a cell in the grid.
+    if(known)cameraOccluderGridDirty=true;
     cameraDynamicOccluders.push(mesh);
+  }
   return mesh;
 }
 function removeOccluder(mesh){
   if(!mesh)return;
   const oi=occluders.indexOf(mesh);
-  if(oi>=0){occluders.splice(oi,1);cameraOccluderGridDirty=true;}
   const di=cameraDynamicOccluders.indexOf(mesh);
+  if(oi>=0){
+    occluders.splice(oi,1);
+    if(di<0)cameraOccluderGridDirty=true;
+  }
   if(di>=0)cameraDynamicOccluders.splice(di,1);
 }
 function rebuildCameraOccluderGrid(){
@@ -274,21 +281,37 @@ function getCameraOccluderCandidates(origin,dir,far){
   const maxX=Math.floor((Math.max(origin.x,cameraRayEnd.x)+margin)/CAMERA_OCCLUDER_GRID_CELL);
   const minZ=Math.floor((Math.min(origin.z,cameraRayEnd.z)-margin)/CAMERA_OCCLUDER_GRID_CELL);
   const maxZ=Math.floor((Math.max(origin.z,cameraRayEnd.z)+margin)/CAMERA_OCCLUDER_GRID_CELL);
-  cameraRayMin.set(Math.min(origin.x,cameraRayEnd.x)-margin,0,
+  cameraRayMin.set(Math.min(origin.x,cameraRayEnd.x)-margin,Math.min(origin.y,cameraRayEnd.y)-margin,
     Math.min(origin.z,cameraRayEnd.z)-margin);
-  cameraRayMax.set(Math.max(origin.x,cameraRayEnd.x)+margin,0,
+  cameraRayMax.set(Math.max(origin.x,cameraRayEnd.x)+margin,Math.max(origin.y,cameraRayEnd.y)+margin,
     Math.max(origin.z,cameraRayEnd.z)+margin);
   const appendEntry=entry=>{
     if(!entry||entry._cameraQueryStamp===stamp)return;
+    entry._cameraQueryStamp=stamp;
     const bounds=entry.bounds;
     if(bounds&&(bounds.max.x<cameraRayMin.x||bounds.min.x>cameraRayMax.x||
        bounds.max.z<cameraRayMin.z||bounds.min.z>cameraRayMax.z))return;
-    entry._cameraQueryStamp=stamp;
+    const st=entry.mesh.userData.voxelStructure;
+    if(st&&(!st.activeN||st.maxY<cameraRayMin.y||st.minY>cameraRayMax.y))return;
     cameraOccluderGridCandidates.push(entry.mesh);
   };
-  for(let gx=minX;gx<=maxX;gx++)for(let gz=minZ;gz<=maxZ;gz++){
-    const bucket=cameraOccluderGrid.get(cameraOccluderGridKey(gx,gz));
-    if(bucket)for(const entry of bucket)appendEntry(entry);
+  // Clip long shots to each X column, including the query margin on both
+  // sides. A diagonal ray visits a corridor instead of a whole city block.
+  const cell=CAMERA_OCCLUDER_GRID_CELL;
+  for(let gx=minX;gx<=maxX;gx++){
+    let z0=minZ,z1=maxZ;
+    if(maxX-minX>1&&maxZ-minZ>1){
+      const t0=(gx*cell-margin-origin.x)/dir.x;
+      const t1=((gx+1)*cell+margin-origin.x)/dir.x;
+      const a=origin.z+Math.max(0,Math.min(t0,t1))*dir.z;
+      const b=origin.z+Math.min(far,Math.max(t0,t1))*dir.z;
+      z0=Math.floor((Math.min(a,b)-margin)/cell);
+      z1=Math.floor((Math.max(a,b)+margin)/cell);
+    }
+    for(let gz=z0;gz<=z1;gz++){
+      const bucket=cameraOccluderGrid.get(cameraOccluderGridKey(gx,gz));
+      if(bucket)for(const entry of bucket)appendEntry(entry);
+    }
   }
   for(const entry of cameraOccluderGridLarge)appendEntry(entry);
   /* Active and settled chunks move or rotate, so their broadphase entries are
@@ -298,7 +321,13 @@ function getCameraOccluderCandidates(origin,dir,far){
     const ud=mesh&&mesh.userData;
     if(!ud)continue;
     let minx,maxx,minz,maxz;
-    if(ud.staticFragment&&ud.fractureBox){
+    if(ud.voxelBody){
+      // A collapse can move a body between fixed ticks before the next
+      // visual sync. Raycasts use the physics pose, so use its live bounds.
+      const b=ud.voxelBody;
+      if(b.removed||b.maxY<cameraRayMin.y||b.minY>cameraRayMax.y)continue;
+      minx=b.minX;maxx=b.maxX;minz=b.minZ;maxz=b.maxZ;
+    }else if(ud.staticFragment&&ud.fractureBox){
       minx=ud.fractureBox.min.x;maxx=ud.fractureBox.max.x;
       minz=ud.fractureBox.min.z;maxz=ud.fractureBox.max.z;
     }else if(ud.minX!==undefined){
@@ -545,7 +574,8 @@ const voxelPhysics=createVoxelDestructionEngine({
   },
   onDestroyed(count){
     debrisKilled+=count;
-    if(typeof updateStatsUI==='function')updateStatsUI();
+    // The HUD already refreshes these counters at 4 Hz. A blast can
+    // generate dozens of callbacks before there is a frame to present.
   },
   onImpact(energy,point){
     /* Distance-attenuated crash for heavy structural impacts, rate limited. */

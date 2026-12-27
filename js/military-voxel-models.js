@@ -32,7 +32,7 @@ function militaryVoxelCanvas(parent,step=0.1){
       },color);
     }
   }
-  function finish(){
+  function finish(belt){
     const surface=[];
     for(const c of cells.values())if([[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]].some(d=>
       !cells.has(key(c.x+d[0],c.y+d[1],c.z+d[2]))))surface.push(c);
@@ -40,16 +40,33 @@ function militaryVoxelCanvas(parent,step=0.1){
     let count=0;
     for(const glazing of [false,true]){
       const group=surface.filter(c=>(c.color===0x335d70)===glazing);if(!group.length)continue;
+      const instances=group.length*(belt?belt.tracks.length:1);
       const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(step*0.96,step*0.96,step*0.96),
-        new THREE.MeshLambertMaterial({transparent:glazing,opacity:glazing?0.38:1,depthWrite:!glazing}),group.length);
+        new THREE.MeshLambertMaterial({transparent:glazing,opacity:glazing?0.38:1,depthWrite:!glazing}),instances);
+      const bounds=new THREE.Box3(),point=new THREE.Vector3();
       for(let i=0;i<group.length;i++){
         const c=group[i];matrix.makeTranslation(c.x*step,c.y*step,c.z*step);mesh.setMatrixAt(i,matrix);
+        bounds.expandByPoint(point.set(c.x*step,c.y*step,c.z*step));
         const noise=(((c.x*73856093)^(c.y*19349663)^(c.z*83492791))>>>0)%11;
         color.setHex(c.color).multiplyScalar(0.92+noise*0.012);mesh.setColorAt(i,color);
       }
+      // Three r128 culls against the geometry's sphere. Fit all instances
+      // in the pivot's local space so the same bound works in both passes.
+      bounds.expandByScalar(step/2);
+      if(belt){
+        const link=belt.tracks[0],r=link.radius+bounds.max.length();
+        bounds.min.set(-Math.abs(link.mesh.position.x)-r,link.centerY-r,-link.halfLength-r);
+        bounds.max.set(-bounds.min.x,link.centerY+r,-bounds.min.z);
+        belt.trackMesh=mesh;
+        belt.trackCells=group.map(c=>new THREE.Vector3(c.x*step,c.y*step,c.z*step));
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        const colors=mesh.instanceColor.array;
+        for(let i=1;i<belt.tracks.length;i++)colors.copyWithin(i*group.length*3,0,group.length*3);
+      }
+      mesh.geometry.boundingSphere=bounds.getBoundingSphere(new THREE.Sphere());
       mesh.instanceMatrix.needsUpdate=true;mesh.instanceColor.needsUpdate=true;
-      mesh.castShadow=!glazing;mesh.receiveShadow=true;mesh.frustumCulled=false;
-      mesh.userData.militaryVoxels=true;mesh.userData.voxelSize=step;parent.add(mesh);count+=group.length;
+      mesh.castShadow=!glazing;mesh.receiveShadow=true;mesh.frustumCulled=true;
+      mesh.userData.militaryVoxels=true;mesh.userData.voxelSize=step;parent.add(mesh);count+=instances;
     }
     return count;
   }
@@ -114,7 +131,9 @@ function buildMilitaryVoxelModel(type,root,equipment,wheels){
     t.box(.5,1.55,-.8,.075,.075,.8,dark);t.box(.9,1.58,.6,.075,.9,.075,dark);
     if(!tank){t.box(-1.05,1.23,0,.45,.4,1.25,olive);t.box(-1.05,1.23,-.66,.4,.32,.075,dark);}
     count+=t.finish();
-    for(const link of equipment.tracks){const c=militaryVoxelCanvas(link.mesh,.065);c.box(0,0,0,.62,.065,.195,dark);count+=c.finish();}
+    // Both belts share one draw and one shadow draw for all 96 moving links.
+    const belt=militaryVoxelCanvas(root,.065);
+    belt.box(0,0,0,.62,.065,.195,dark);count+=belt.finish(equipment);
   }else if(type==='blackhawk'){
     v.loft([[-4.2,.8,-.1,.6],[-3.4,2,-.35,1.25],[-1.5,2.25,-.4,1.45],[1.1,2.2,-.3,1.35],[2.0,.75,.0,.65]],olive);
     v.box(0,.84,-2.5,1.72,1.32,1.65,null);

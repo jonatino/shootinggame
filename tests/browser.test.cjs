@@ -4,6 +4,39 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {openGamePage} = require('./support/browser-runtime.cjs');
 
+test('the first cannon flash reuses the lit shaders from the loading frame', async () => {
+  const runtime = await openGamePage({seed: 1120});
+  try {
+    const result = await runtime.page.evaluate(() => {
+      __browserGameTest.pause();
+      __browserGameTest.placePlayer({x: -8, y: 0, z: 16});
+      __browserGameTest.step(1, 1/60);
+      renderer.render(scene, camera);
+      const compiled = new Set(renderer.info.programs);
+      const before = playerWpn.shotSerial;
+      mouseHeld = true;
+      __browserGameTest.step(1, 1/60);
+      mouseHeld = false;
+      renderer.render(scene, camera);
+      return {
+        shots: playerWpn.shotSerial - before,
+        flash: muzzleLight.intensity,
+        newLighting: renderer.info.programs.filter(p => !compiled.has(p) &&
+          ['MeshLambertMaterial', 'MeshPhongMaterial'].includes(p.name)).map(p => p.name),
+        safety: __browserInputSafety.state()
+      };
+    });
+    assert.equal(result.shots, 1);
+    assert.ok(result.flash > 0);
+    assert.deepEqual(result.newLighting, []);
+    assert.equal(result.safety.nativeLocked, false);
+    assert.equal(result.safety.requests, 0);
+    assert.deepEqual(runtime.errors, []);
+  } finally {
+    await runtime.close();
+  }
+});
+
 test('browser loads, renders, and gates paused input behind the play screen', async t => {
   const runtime = await openGamePage();
   try {

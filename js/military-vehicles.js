@@ -173,14 +173,12 @@ function buildMilitaryVehicle(type,root,part,mats){
   }
   return equipment;
 }
-function animateMilitaryVehicle(vehicle,dt,speed){
-  const eq=vehicle.equipment,body=vehicle.body;
-  for(const wheel of eq.roadWheels){
-    const travel=speed+(vehicle.spec.tracked?body.angVel.y*wheel.userData.side*vehicle.spec.width/2:0);
-    // Cylinders use local Y as their axle, even after their mounting rotation.
-    wheel.rotateY(-travel*dt/wheel.userData.radius);
-  }
-  for(let i=0;i<2;i++)eq.trackPhase[i]+=dt*(speed+body.angVel.y*(i===0?-1:1)*vehicle.spec.width/2);
+function syncTrackBelt(eq){
+  const [left,right]=eq.trackPhase;
+  if(Math.abs(left-eq.renderedLeft)<0.001&&Math.abs(right-eq.renderedRight)<0.001)return;
+  eq.renderedLeft=left;eq.renderedRight=right;
+  const matrices=eq.trackMesh.instanceMatrix.array;
+  let offset=0;
   for(const link of eq.tracks){
     const straight=2*link.halfLength,arc=Math.PI*link.radius,total=2*(straight+arc);
     let p=((link.index/48*total+eq.trackPhase[link.side<0?0:1])%total+total)%total;
@@ -189,7 +187,33 @@ function animateMilitaryVehicle(vehicle,dt,speed){
     else if((p-=straight)<arc){angle=p/link.radius;z=link.halfLength+Math.sin(angle)*link.radius;y=Math.cos(angle)*link.radius;}
     else if((p-=arc)<straight){z=link.halfLength-p;y=-link.radius;angle=Math.PI;}
     else{p-=straight;angle=Math.PI+p/link.radius;z=-link.halfLength+Math.sin(angle)*link.radius;y=Math.cos(angle)*link.radius;}
-    link.mesh.position.set(link.mesh.position.x,link.centerY+y-(eq.centerLift||0),z);link.mesh.rotation.x=angle;
+    const x=link.mesh.position.x;
+    y+=link.centerY;
+    link.mesh.position.set(x,y-eq.centerLift,z);link.mesh.rotation.x=angle;
+    // The batch itself inherits the chassis centre lift. Rotate the local
+    // voxel offsets about this link's axle once per belt movement.
+    const c=Math.cos(angle),s=Math.sin(angle);
+    for(const cell of eq.trackCells){
+      matrices[offset]=1;matrices[offset+5]=c;matrices[offset+6]=s;
+      matrices[offset+9]=-s;matrices[offset+10]=c;
+      matrices[offset+12]=x+cell.x;
+      matrices[offset+13]=y+cell.y*c-cell.z*s;
+      matrices[offset+14]=z+cell.y*s+cell.z*c;
+      matrices[offset+15]=1;offset+=16;
+    }
+  }
+  eq.trackMesh.instanceMatrix.needsUpdate=true;
+}
+function animateMilitaryVehicle(vehicle,dt,speed){
+  const eq=vehicle.equipment,body=vehicle.body;
+  for(const wheel of eq.roadWheels){
+    const travel=speed+(vehicle.spec.tracked?body.angVel.y*wheel.userData.side*vehicle.spec.width/2:0);
+    // Cylinders use local Y as their axle, even after their mounting rotation.
+    wheel.rotateY(-travel*dt/wheel.userData.radius);
+  }
+  if(eq.trackMesh){
+    for(let i=0;i<2;i++)eq.trackPhase[i]+=dt*(speed+body.angVel.y*(i===0?-1:1)*vehicle.spec.width/2);
+    syncTrackBelt(eq);
   }
   if(eq.turret&&vehicle===drivenVehicle){
     const forward=body.axes[2],yaw=Math.atan2(forward.x,forward.z);
