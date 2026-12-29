@@ -26,16 +26,14 @@ impl Benchmark {
         }
         if self.elapsed >= if self.phase == 0 { 2. } else { 12. } {
             if self.phase > 0 {
-                let mut sorted = self.frames.clone();
-                sorted.sort_unstable_by(f64::total_cmp);
-                let tail = &sorted[sorted.len() - sorted.len().div_ceil(100)..];
+                let report = volta::simulation::summarize_ms(&self.frames).expect("timed frames");
                 println!(
                     "{}",
                     serde_json::json!({
                         "scene": (["spawn", "cannon"][self.phase-1]),
                         "end": SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs_f64(),
-                        "fps": self.frames.len() as f64 / self.elapsed,
-                        "low": 1000. * tail.len() as f64 / tail.iter().sum::<f64>(),
+                        "fps": report.fps,
+                        "low": report.low,
                         "ticks": sim.ticks - self.ticks,
                         "shots": sim.combat.fired - self.shots,
                         "voxels":sim.world.bodies.iter().filter(|b|b.grid.fixed).map(|b|b.alive).sum::<usize>(),

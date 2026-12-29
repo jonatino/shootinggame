@@ -179,18 +179,7 @@ pub fn interpolate(a: Mat4, b: Mat4, t: f32) -> Mat4 {
     )
 }
 
-// The two links keep their authored lengths even when a surface moves
-// beyond reach. The bend vector determines the elbow or knee plane.
-fn solve_limb(base: Vec3, bend: Vec3, goal: Vec3, a: f32, b: f32) -> Option<(Vec3, Vec3)> {
-    let d = (goal - base).try_normalize()?;
-    let pole = bend.reject_from_normalized(d).try_normalize()?;
-    let reach = goal
-        .distance(base)
-        .clamp((a - b).abs() + 0.001, a + b - 0.001);
-    let along = (reach * reach + a * a - b * b) / (2. * reach);
-    let joint = base + d * along + pole * (a * a - along * along).max(0.).sqrt();
-    Some((joint, base + d * reach))
-}
+use volta::rig::solve_limb;
 
 impl Sim {
     // Start from the authored hanging pose and articulate each chain about

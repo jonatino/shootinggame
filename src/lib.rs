@@ -9,14 +9,14 @@ mod integrity;
 mod level;
 mod meshing;
 mod physics;
-mod pointer;
+use volta::pointer;
 mod render;
 mod rigid;
 mod ui;
 mod vehicle;
 mod voxel;
 
-use game::{Controls, STEP, Sim};
+use game::{Controls, Sim};
 use ui::{Hud, Prefs};
 use volta::{AutoSave, Context, Game, Key, RenderContext, SaveSlot, Saves, Stage};
 
@@ -27,7 +27,7 @@ struct ProxyClimb {
     renderer: Option<render::Renderer>,
     hud: Hud,
     settings: AutoSave<Prefs>,
-    accumulator: f64,
+    clock: volta::simulation::FixedStep,
     locked: bool,
     trigger_blocked: bool,
     quality: u8,
@@ -40,20 +40,8 @@ impl ProxyClimb {
             return;
         }
 
-        self.accumulator += dt as f64;
-        let start = web_time::Instant::now();
-        for _ in 0..12 {
-            if self.accumulator + 1e-10 < 1. / 120. {
-                break;
-            }
-            s.tick();
-            self.accumulator = (self.accumulator - 1. / 120.).max(0.);
-            if start.elapsed().as_secs_f32() >= 0.008 {
-                self.accumulator %= 1. / 120.;
-                break;
-            }
-        }
-        s.present(dt, (self.accumulator as f32 / STEP).min(1.));
+        let step = self.clock.run(dt as f64, Some(std::time::Duration::from_millis(8)), || s.tick());
+        s.present(dt, step.alpha);
         for sound in s.world.sounds.drain(..).take(24) {
             if self.hud.sound {
                 ctx.audio.play(sound).volume(1.)
@@ -61,12 +49,10 @@ impl ProxyClimb {
         }
     }
     fn pause(&mut self) {
-        if self.locked {
-            pointer::lock(false);
-        }
+        pointer::lock(false);
         self.locked = false;
         self.hud.paused = true;
-        self.accumulator = 0.;
+        self.clock.reset();
         self.sim.input = Controls::default();
         self.sim.player.jump_buffer = 0.;
     }
@@ -260,7 +246,7 @@ fn start(saves: &Saves, now: u64) -> Result<ProxyClimb, String> {
         #[cfg(target_arch = "wasm32")]
         quality: settings.quality(),
         settings,
-        accumulator: 0.,
+        clock: volta::simulation::FixedStep::new(120, 12),
         locked: false,
         trigger_blocked: true,
     })

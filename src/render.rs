@@ -20,25 +20,9 @@ fn buffer<T: bytemuck::Pod>(device: &w::Device, data: &[T], usage: w::BufferUsag
         usage,
     })
 }
-struct GeometryBuffers {
-    vertices: w::Buffer,
-    indices: w::Buffer,
-    count: u32,
-}
-impl GeometryBuffers {
-    fn new(device: &w::Device, m: &Mesh) -> Self {
-        Self {
-            vertices: buffer(device, &m.vertices, w::BufferUsages::VERTEX),
-            indices: buffer(device, &m.indices, w::BufferUsages::INDEX),
-            count: m.indices.len() as u32,
-        }
-    }
-}
-fn instance(matrix: Mat4, color: Vec3) -> [f32; 19] {
-    let mut data = [0.; 19];
-    data[..16].copy_from_slice(&matrix.to_cols_array());
-    data[16..].copy_from_slice(&color.to_array());
-    data
+use mesh::{Geometry as GeometryBuffers, instance};
+fn upload(device: &w::Device, m: &Mesh) -> GeometryBuffers {
+    GeometryBuffers::upload(device, &m.vertices, &m.indices)
 }
 // The two belts share geometry, but each runs at its own road speed.
 fn update_track(track: &Track, phase: [f32; 2], data: &mut [[f32; 19]]) {
@@ -208,13 +192,13 @@ impl Renderer {
                 for v in g.vertices.as_chunks::<6>().0 {
                     m.vertex(Vec3::from_slice(v), Vec3::from_slice(&v[3..]), Vec3::ONE)
                 }
-                GeometryBuffers::new(device, &m)
+                upload(device, &m)
             })
             .collect();
         let tracer = shapes.len();
-        shapes.push(GeometryBuffers::new(device, &meshing::projectile(6, false)));
+        shapes.push(upload(device, &meshing::projectile(6, false)));
         let rocket = shapes.len();
-        shapes.push(GeometryBuffers::new(device, &meshing::projectile(8, true)));
+        shapes.push(upload(device, &meshing::projectile(8, true)));
         let identity = buffer(
             device,
             &[instance(Mat4::IDENTITY, Vec3::ONE)],
@@ -284,7 +268,7 @@ impl Renderer {
             let dirty = std::mem::take(&mut b.dirty);
             for key in dirty {
                 let pair = meshing::chunk(b, &sim.world.palette, key).map(|m| {
-                    (!m.indices.is_empty()).then(|| GeometryBuffers::new(&self.pass.device, &m))
+                    (!m.indices.is_empty()).then(|| upload(&self.pass.device, &m))
                 });
                 if pair.iter().all(Option::is_none) {
                     entry.chunks.remove(&key);
