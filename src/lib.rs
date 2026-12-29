@@ -10,7 +10,6 @@ mod integrity;
 mod level;
 mod meshing;
 mod physics;
-use volta::pointer;
 mod random;
 mod render;
 mod rigid;
@@ -108,7 +107,7 @@ impl ProxyClimb {
         }
     }
     fn pause(&mut self) {
-        pointer::lock(false);
+        self.hud.slider.cancel();
         self.locked = false;
         self.hud.paused = true;
         self.clock.reset();
@@ -117,7 +116,7 @@ impl ProxyClimb {
     }
 }
 impl Stage for ProxyClimb {
-    fn controls(&mut self, a: &mut volta::Actions) {
+    fn controls(&self, a: &mut volta::Actions) {
         use volta::{Control, input_system::GamepadButton as Pad};
         for (name, key, button) in [
             ("jump", Key::Space, Pad::South),
@@ -125,12 +124,27 @@ impl Stage for ProxyClimb {
             ("detonate", Key::F, Pad::North),
             ("descend", Key::C, Pad::East),
         ] {
-            a.bind(name, Control::Key(key));
-            a.bind(name, Control::Button(button));
+            a.bind(name, [Control::Key(key), Control::Button(button)]);
         }
-        a.bind("fire", Control::Mouse(volta::MouseButton::Left));
-        a.bind("fire", Control::Button(Pad::RightTrigger));
-        a.bind("move", Control::Stick { right: false });
+        a.bind(
+            "fire",
+            [
+                Control::Mouse(volta::MouseButton::Left),
+                Control::Button(Pad::RightTrigger),
+            ],
+        );
+        a.bind("move", [Control::WASD, Control::LeftStick]);
+        a.bind(
+            "sprint",
+            [Control::Key(Key::LeftShift), Control::Key(Key::RightShift)],
+        );
+        a.bind(
+            "crouch",
+            [
+                Control::Key(Key::LeftControl),
+                Control::Key(Key::RightControl),
+            ],
+        );
     }
     fn saves(&mut self, pass: &mut SavePass) {
         pass.track(&mut self.settings)
@@ -142,7 +156,7 @@ impl Stage for ProxyClimb {
     }
     fn update(&mut self, ctx: &mut Context<'_>) {
         if !self.hud.paused {
-            self.hud.frame(ctx.delta);
+            self.hud.meter.update(ctx.frame_time);
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(bench) = &mut self.benchmark {
@@ -151,16 +165,16 @@ impl Stage for ProxyClimb {
             self.advance(ctx, dt);
             return;
         }
-        self.hud.mouse = ctx.input.mouse_position();
-        if ctx.input.frame_input().interrupted || ctx.input.key_pressed(Key::Escape) {
+        self.hud.mouse = ctx.input.mouse_position().into();
+        if ctx.input.interrupted() || ctx.input.key_pressed(Key::Escape) {
+            ctx.input.capture_mouse(false);
             self.pause();
             return;
         }
         if self.hud.paused {
             ctx.input.actions.cancel_all();
             if self.hud.menu(ctx, &mut self.settings) {
-                self.locked = pointer::lock(true);
-                pointer::delta();
+                self.locked = ctx.input.capture_mouse(true);
                 self.trigger_blocked = true;
                 self.hud.paused = false;
                 self.hud.played = true;
@@ -168,19 +182,21 @@ impl Stage for ProxyClimb {
             }
             return;
         }
-        let locked = pointer::locked();
+        let locked = ctx.input.mouse_captured();
         if self.locked && !locked {
             self.pause();
             return;
         }
         self.locked = locked;
+        if !locked && ctx.input.mouse_pressed(volta::MouseButton::Left) {
+            self.locked = ctx.input.capture_mouse(true);
+        }
         let keys = &ctx.input;
         if keys.key_pressed(Key::M) {
             self.hud.sound = !self.hud.sound
         }
         ctx.audio.mute(!self.hud.sound);
         ctx.audio.set_effect_limit(48);
-        let down = |k| keys.key_down(k) || keys.key_pressed(k);
         for (i, k) in [
             Key::Key1,
             Key::Key2,
@@ -202,9 +218,6 @@ impl Stage for ProxyClimb {
         if !fired {
             self.trigger_blocked = false
         }
-        if !locked && keys.mouse_pressed(volta::MouseButton::Left) {
-            self.locked = pointer::lock(true)
-        }
         let [dx, dy] = keys.mouse_look().to_array();
         let s = &mut self.sim;
         s.motion = self.settings.camera_motion;
@@ -216,11 +229,11 @@ impl Stage for ProxyClimb {
         .clamp(-0.42, 1.25);
         s.camera.zoom = (s.camera.zoom - (keys.scroll() * 0.1).clamp(-0.2, 0.2)).clamp(0.65, 1.7);
         s.input = Controls {
-            forward: ((down(Key::W) as i32 - down(Key::S) as i32) as f32 - stick.y).clamp(-1., 1.),
-            side: ((down(Key::D) as i32 - down(Key::A) as i32) as f32 + stick.x).clamp(-1., 1.),
-            sprint: down(Key::LeftShift) || down(Key::RightShift),
+            forward: -stick.y,
+            side: stick.x,
+            sprint: keys.actions.down("sprint"),
             space: keys.actions.down("jump"),
-            ctrl: down(Key::LeftControl) || down(Key::RightControl),
+            ctrl: keys.actions.down("crouch"),
             fire: fired && !self.trigger_blocked,
             ..Controls::default()
         };
@@ -235,13 +248,14 @@ impl Stage for ProxyClimb {
         let quality = self.settings.quality();
         #[cfg(not(target_arch = "wasm32"))]
         let quality = if self.benchmark.is_some() { 0 } else { quality };
-        rc.with_renderer(|renderer: &mut Option<render::Renderer>, rc| {
-            if renderer.as_ref().is_none_or(|r| r.quality != quality) {
-                *renderer = Some(render::Renderer::new(rc, &self.sim.level, quality));
+        let create = |d: &mut volta::Draw| render::Renderer::new(d.raw(), &self.sim.level, quality);
+        rc.with_renderer(create, |renderer, draw| {
+            if renderer.quality != quality {
+                *renderer = create(draw);
             }
-            renderer.as_mut().unwrap().draw(rc, &self.sim);
+            renderer.draw(draw.raw(), &self.sim);
         });
-        self.hud.draw(rc, &self.sim, &self.settings);
+        self.hud.draw(rc.raw(), &self.sim, &self.settings);
     }
 }
 fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
@@ -265,7 +279,6 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
             false,
         )],
     )?;
-    pointer::init();
     let load = |storage: &volta::Storage| {
         let mut prefs = storage.load::<Prefs>()?.unwrap_or_default();
         prefs.normalize();

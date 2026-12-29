@@ -657,9 +657,7 @@ impl Renderer {
             draws.iter().copied(),
         );
         gpu.queue.submit([encoder.finish()]);
-        rc.set_shader(Some(self.composite));
-        self.output.present(rc);
-        rc.set_shader(None);
+        volta::Draw::new(rc).with_shader(self.composite, |draw| self.output.present(draw.raw()));
     }
 }
 struct Scene<'a, 'b> {

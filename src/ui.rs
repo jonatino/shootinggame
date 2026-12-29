@@ -68,11 +68,8 @@ pub struct Hud {
     pub played: bool,
     pub sound: bool,
     pub mouse: (f32, f32),
-    pub dragging: bool,
-    samples: std::collections::VecDeque<f32>,
-    fps: f32,
-    window: f32,
-    frames: usize,
+    pub slider: volta::Drag,
+    pub meter: volta::FrameMeter,
 }
 struct Panel {
     left: f32,
@@ -110,7 +107,7 @@ impl Canvas<'_> {
     }
     fn round(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, a: f32) {
         let s = self.scale;
-        self.rc.rounded_rect(
+        volta::Draw::new(self.rc).rounded_rect(
             volta::bounds::Bounds::from_size(self.o.0 + x * s, self.o.1 + y * s, w * s, h * s),
             5. * s,
             Color::from_hex(c).with_alpha(a),
@@ -153,21 +150,9 @@ impl Hud {
             ..Default::default()
         }
     }
-    pub fn frame(&mut self, dt: f32) {
-        self.samples.push_back(dt * 1000.);
-        if self.samples.len() > 120 {
-            self.samples.pop_front();
-        }
-        self.window += dt;
-        self.frames += 1;
-        if self.window >= 0.25 {
-            self.fps = self.frames as f32 / self.window;
-            self.frames = 0;
-            self.window = 0.
-        }
-    }
     pub fn menu(&mut self, ctx: &volta::Context<'_>, prefs: &mut volta::AutoSave<Prefs>) -> bool {
-        let (x, y) = Panel::new(ctx.size, self.expanded).local(self.mouse);
+        let panel = Panel::new(ctx.size.into(), self.expanded);
+        let (x, y) = panel.local(self.mouse);
         let click = ctx.input.mouse_pressed(volta::MouseButton::Left);
         if ctx.input.key_pressed(volta::Key::Enter)
             || click && (28.0..412.).contains(&x) && (133.0..177.).contains(&y)
@@ -175,19 +160,36 @@ impl Hud {
             return true;
         }
         if click && (28.0..412.).contains(&x) && (191.0..231.).contains(&y) {
+            self.slider.cancel();
             self.expanded = !self.expanded;
             return false;
         }
         if !self.expanded {
             return false;
         }
+        let screen_x = |v| panel.left + v * panel.scale;
+        let area = volta::Bounds::from_size(
+            screen_x(265.),
+            panel.top + 232. * panel.scale,
+            152. * panel.scale,
+            36. * panel.scale,
+        );
+        if let Some(position) = self
+            .slider
+            .slider(ctx.input, area, screen_x(282.)..=screen_x(410.))
+        {
+            let value = (position * 45.).round() * 0.05 + 0.25;
+            if prefs.sensitivity != value {
+                prefs.edit().sensitivity = value;
+            }
+            return false;
+        }
         if click && (23.0..417.).contains(&x) {
             match y as i32 {
-                232..=267 if x >= 265. => self.dragging = true,
-                270..=304 => prefs.invert_y = !prefs.invert_y,
-                306..=342 => prefs.auto_jump = !prefs.auto_jump,
+                270..=304 => prefs.edit().invert_y = !prefs.invert_y,
+                306..=342 => prefs.edit().auto_jump = !prefs.auto_jump,
                 345..=381 => {
-                    prefs.camera_motion = if prefs.camera_motion > 0.35 {
+                    prefs.edit().camera_motion = if prefs.camera_motion > 0.35 {
                         0.35
                     } else if prefs.camera_motion > 0. {
                         0.
@@ -196,7 +198,7 @@ impl Hud {
                     }
                 }
                 384..=423 => {
-                    prefs.quality = match prefs.quality() {
+                    prefs.edit().quality = match prefs.quality() {
                         0 => "balanced",
                         1 => "performance",
                         _ => "high",
@@ -205,13 +207,6 @@ impl Hud {
                 }
                 _ => return false,
             }
-        }
-        if self.dragging {
-            let value = (((x - 282.) / 128.).clamp(0., 1.) * 45.).round() * 0.05 + 0.25;
-            if prefs.sensitivity != value {
-                prefs.sensitivity = value;
-            }
-            self.dragging = ctx.input.mouse_down(volta::MouseButton::Left);
         }
         false
     }
@@ -299,21 +294,22 @@ impl Hud {
         c.round(width - 32. - l, height - 132., l + 20., 28., DARK, 0.91);
         c.label(width - 22. - l, height - 127., &count, 12., GOLD);
         c.round(width - 216., height - 97., 204., 85., DARK, 0.95);
+        let rate = self.meter.sample().map_or(0., |s| s.fps);
         let color = if self.paused {
             0xa7b0b8
-        } else if self.fps >= 54. {
+        } else if rate >= 54. {
             0x6ee7a2
-        } else if self.fps >= 29. {
+        } else if rate >= 29. {
             GOLD
         } else {
             0xff756b
         };
         let (fps, ms) = if self.paused {
             ("PAUSED".to_owned(), "— ms".to_owned())
-        } else if self.fps > 0. {
+        } else if rate > 0. {
             (
-                format!("{:.0} FPS", self.fps),
-                format!("{:.1} ms", 1000. / self.fps),
+                format!("{:.0} FPS", rate),
+                format!("{:.1} ms", 1000. / rate),
             )
         } else {
             ("… FPS".into(), "… ms".into())
@@ -333,9 +329,11 @@ impl Hud {
             }
         }
         let mut prev = None;
-        for (i, ms) in self.samples.iter().enumerate() {
+        let samples = self.meter.recent(120);
+        let count = samples.len();
+        for (i, ms) in samples.enumerate() {
             let p = (
-                w - (22. + (self.samples.len() - i) as f32 * 184. / 120.) * c.scale,
+                w - (22. + (count - i) as f32 * 184. / 120.) * c.scale,
                 h - (22. + ms.clamp(0., 50.) * 0.88) * c.scale,
             );
             if let Some(a) = prev {
