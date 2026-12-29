@@ -1934,7 +1934,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "volta"
 version = "0.1.0"
-source = "git+https://github.com/VoltaSoftware/volta-engine?rev=ad4637cdfe498c614321df2fd9b464e8245817cc#ad4637cdfe498c614321df2fd9b464e8245817cc"
+source = "git+https://github.com/VoltaSoftware/volta-engine?rev=b10e3cc08410f4f98df0698905a7068f2273018e#b10e3cc08410f4f98df0698905a7068f2273018e"
 dependencies = [
  "arboard",
  "arc-swap",
@@ -1975,7 +1975,7 @@ dependencies = [
 [[package]]
 name = "volta-core"
 version = "0.1.0"
-source = "git+https://github.com/VoltaSoftware/volta-engine?rev=ad4637cdfe498c614321df2fd9b464e8245817cc#ad4637cdfe498c614321df2fd9b464e8245817cc"
+source = "git+https://github.com/VoltaSoftware/volta-engine?rev=b10e3cc08410f4f98df0698905a7068f2273018e#b10e3cc08410f4f98df0698905a7068f2273018e"
 dependencies = [
  "num-format",
  "serde",
@@ -1989,7 +1989,7 @@ dependencies = [
 [[package]]
 name = "volta-platform"
 version = "0.1.0"
-source = "git+https://github.com/VoltaSoftware/volta-engine?rev=ad4637cdfe498c614321df2fd9b464e8245817cc#ad4637cdfe498c614321df2fd9b464e8245817cc"
+source = "git+https://github.com/VoltaSoftware/volta-engine?rev=b10e3cc08410f4f98df0698905a7068f2273018e#b10e3cc08410f4f98df0698905a7068f2273018e"
 dependencies = [
  "android_logger",
  "console_error_panic_hook",
@@ -2013,7 +2013,7 @@ dependencies = [
 [[package]]
 name = "volta-render"
 version = "0.1.0"
-source = "git+https://github.com/VoltaSoftware/volta-engine?rev=ad4637cdfe498c614321df2fd9b464e8245817cc#ad4637cdfe498c614321df2fd9b464e8245817cc"
+source = "git+https://github.com/VoltaSoftware/volta-engine?rev=b10e3cc08410f4f98df0698905a7068f2273018e#b10e3cc08410f4f98df0698905a7068f2273018e"
 dependencies = [
  "bytemuck",
  "image",
@@ -2028,7 +2028,7 @@ dependencies = [
 [[package]]
 name = "volta-sdl"
 version = "0.1.0"
-source = "git+https://github.com/VoltaSoftware/volta-engine?rev=ad4637cdfe498c614321df2fd9b464e8245817cc#ad4637cdfe498c614321df2fd9b464e8245817cc"
+source = "git+https://github.com/VoltaSoftware/volta-engine?rev=b10e3cc08410f4f98df0698905a7068f2273018e#b10e3cc08410f4f98df0698905a7068f2273018e"
 dependencies = [
  "cmake",
  "rpkg-config",
@@ -2041,7 +2041,7 @@ dependencies = [
 [[package]]
 name = "volta-types"
 version = "0.1.0"
-source = "git+https://github.com/VoltaSoftware/volta-engine?rev=ad4637cdfe498c614321df2fd9b464e8245817cc#ad4637cdfe498c614321df2fd9b464e8245817cc"
+source = "git+https://github.com/VoltaSoftware/volta-engine?rev=b10e3cc08410f4f98df0698905a7068f2273018e#b10e3cc08410f4f98df0698905a7068f2273018e"
 dependencies = [
  "serde",
 ]
