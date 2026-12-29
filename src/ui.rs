@@ -17,12 +17,13 @@ const HELP: &[&str] = &[
     "*1/2/3* pistol / rifle / shotgun",
     "*4/5* machine RPG / A-10 cannon",
     "*6* charges    *LMB* plant    *F* detonate",
-    "*E* collect health / enter / exit vehicle",
+    "*E* pick up / enter / exit vehicle",
     "*M* audio    *ESC* pause and controls",
     "",
     "*W / S* drive    *A / D* steer    *SPACE* brake",
     "*Aircraft*   *SPACE / CTRL* rise / descend",
     "Motor pool south of the brick house",
+    "goal: blow everything up",
 ];
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -233,8 +234,8 @@ impl Hud {
             o: (0., 0.),
             scale: (w / 800.).min(h / 580.).clamp(0.45, 1.),
         };
-        if self.paused {
-            c.round(12., 12., 350., 357., DARK, 0.91);
+        {
+            c.round(12., 12., 366., 376., DARK, 0.73);
             for (i, line) in HELP.iter().enumerate() {
                 let mut x = 25.;
                 for (j, part) in line.split('*').enumerate() {

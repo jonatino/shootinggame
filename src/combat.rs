@@ -45,6 +45,7 @@ pub struct Actor {
     pub respawn: f32,
     pub tilt: f32,
     pub stride: f32,
+    moving: bool,
     pub recoil: f32,
 }
 impl Actor {
@@ -62,40 +63,133 @@ impl Actor {
             respawn: 0.,
             tilt: 0.,
             stride: 0.,
+            moving: false,
             recoil: 0.,
         }
     }
-    pub fn pose(&self, part: &Part) -> Mat4 {
+    fn facing(&self) -> Quat {
+        Quat::from_rotation_y(self.yaw)
+            * Quat::from_rotation_x(self.tilt * 0.6)
+            * Quat::from_rotation_z(self.tilt * 0.3)
+    }
+    fn joint(&self, part: &Part) -> Mat4 {
         let mut offset = part.pivot;
-        let mut q = part.rot;
-        let swing = match part.name.as_str() {
-            "leftLeg" => self.stride,
-            "rightLeg" => -self.stride,
-            "leftArm" if self.attack => -0.98,
-            "rightArm" if self.attack => -1.08 - self.recoil * 1.8,
+        let q = match part.name.as_str() {
+            "torso" if self.moving => Quat::from_rotation_z((self.phase * 0.5).sin() * 0.035),
+            "leftLeg" => Quat::from_rotation_x(self.stride),
+            "rightLeg" => Quat::from_rotation_x(-self.stride),
+            "leftArm" if self.phase > 0. => {
+                Quat::from_rotation_x(if self.attack {
+                    -0.98
+                } else {
+                    -0.68 - self.stride * 0.16
+                }) * Quat::from_rotation_z(-0.16)
+            }
+            "rightArm" if self.phase > 0. => {
+                Quat::from_rotation_x(if self.attack {
+                    -1.08 - self.recoil * 1.8
+                } else {
+                    -0.84 + self.stride * 0.12
+                }) * Quat::from_rotation_z(0.12)
+            }
             "gun" => {
                 offset.z -= self.recoil * 0.42;
-                0.
+                part.rot
             }
-            _ => 0.,
+            _ => part.rot,
         };
-        if swing != 0. {
-            q = Quat::from_rotation_x(swing)
-        }
-        let facing = Quat::from_rotation_y(self.yaw)
-            * Quat::from_rotation_x(self.tilt * 0.6)
-            * Quat::from_rotation_z(self.tilt * 0.3);
-        Mat4::from_rotation_translation(facing * q, self.pos + facing * offset)
+        Mat4::from_rotation_translation(q, offset)
+    }
+    pub fn pose(&self, part: &Part) -> Mat4 {
+        Mat4::from_rotation_translation(self.facing(), self.pos) * self.joint(part)
     }
 }
+// Freeze the current relative poses when an actor falls. Only parts actually
+// severed by damage become separate bodies. The remaining assembly rolls as one.
 pub struct Loose {
     pub actor: usize,
-    pub part: usize,
-    pub pos: Vec3,
-    pub rot: Quat,
-    pub vel: Vec3,
-    pub spin: Vec3,
-    pub life: f32,
+    pub body: rigid::Rigid,
+    pub pieces: Vec<(usize, Mat4)>,
+    rest: u8,
+}
+impl Loose {
+    fn sever(actor: usize, a: &Actor, j: usize, part: &Part, dir: Vec3, force: f32) -> Self {
+        let pose = a.pose(part);
+        let pos = pose.transform_point3(part.center);
+        let mass = (part.size.element_product() * 3.6).max(0.22);
+        let mut body = rigid::Rigid::new(pos, Quat::from_mat4(&pose), part.size * 0.5, mass, false);
+        let launch = (1.2 + force * 0.48).min(7.);
+        body.vel = (dir * launch + Vec3::Y * (1.4 + (force * 0.22).min(3.2))).as_dvec3();
+        body.spin = (Vec3::Y.cross(dir) * (4.2 + launch * 0.32)).as_dvec3();
+        body.spin.y = ((part.name.len() % 3) as f64 - 1.) * 0.9;
+        Self {
+            actor,
+            body,
+            pieces: vec![(j, Mat4::from_translation(-part.center))],
+            rest: 0,
+        }
+    }
+    fn topple(actor: usize, a: &Actor, spec: &ActorSpec, dir: Vec3, force: f32) -> Self {
+        let mut min = Vec3::splat(f32::INFINITY);
+        let mut max = -min;
+        let mut pieces = vec![];
+        for (j, part) in spec.parts.iter().enumerate() {
+            if a.parts[j] <= 0. {
+                continue;
+            }
+            let joint = a.joint(part);
+            pieces.push((j, joint));
+            for node in &part.model {
+                let m = joint * node.matrix;
+                for cell in &node.instances {
+                    let p = m.transform_point3(Vec3::from_slice(&cell[12..]));
+                    let pad = cell[0] * (0.58 / 0.92);
+                    min = min.min(p - pad);
+                    max = max.max(p + pad);
+                }
+            }
+        }
+        let center = (min + max) * 0.5;
+        for (_, pose) in &mut pieces {
+            *pose = Mat4::from_translation(-center) * *pose;
+        }
+        let pos = a.pos + a.facing() * center + Vec3::Y * 0.08;
+        let mut body = rigid::Rigid::new(pos, a.facing(), (max - min) * 0.5, 4.8, false);
+        let force = force as f64;
+        body.vel = dir.as_dvec3() * (0.3 + force * 0.2).min(3.2);
+        body.vel.y = 0.8 + (force * 0.04).min(0.6);
+        body.spin = Vec3::Y.cross(dir).as_dvec3() * (8. + (force * 0.08).min(1.2));
+        Self {
+            actor,
+            body,
+            pieces,
+            rest: 0,
+        }
+    }
+    fn update(&mut self, world: &World, dt: f64) {
+        let b = &mut self.body;
+        if self.rest >= 18 && b.pos.y <= b.half.length() + 0.01 {
+            return;
+        }
+        b.integrate(dt);
+        for _ in 0..4 {
+            b.collide_world(world, dt);
+            b.floor(0., dt);
+        }
+        if b.supported {
+            if b.vel.length() < 1.4 {
+                b.vel *= (-3. * dt).exp();
+            }
+            if b.spin.length() < 2.6 {
+                b.spin *= (-3. * 0.72 * dt).exp();
+            }
+        }
+        if b.supported && b.vel.length() <= 0.11 && b.spin.length() <= 0.1 {
+            self.rest = self.rest.saturating_add(1);
+        } else {
+            self.rest = 0;
+        }
+    }
 }
 pub struct Projectile {
     pub pos: Vec3,
@@ -112,15 +206,29 @@ pub struct Line {
 }
 pub struct Charge {
     pub id: usize,
-    pub cell: usize,
+    pub phase: f32,
     pub local: Vec3,
     pub normal: Vec3,
     pub pos: Vec3,
     pub out: Vec3,
 }
+pub struct Pickup {
+    pub spec: PickupSpec,
+    pub respawn: f32,
+    pub yaw: f32,
+}
+impl Pickup {
+    pub fn new(spec: PickupSpec) -> Self {
+        Self {
+            spec,
+            respawn: 0.,
+            yaw: 0.,
+        }
+    }
+}
 pub struct Combat {
     pub actors: Vec<Actor>,
-    pub packs: Vec<(Vec3, f32)>,
+    pub packs: Vec<Pickup>,
     pub charges: Vec<Charge>,
     pub sequence: Option<f32>,
     pub shots: Vec<Projectile>,
@@ -131,13 +239,16 @@ pub struct Combat {
     pub cooldown: f64,
     pub fired: u64,
     pub recoil: f32,
+    pub kick_pitch: f32,
+    pub kick_roll: f32,
     pub marker: f32,
+    pub flash: Option<(Vec3, f32)>,
 }
 impl Combat {
     pub fn new(level: &Level) -> Self {
         Self {
             actors: level.actors.iter().map(Actor::new).collect(),
-            packs: level.packs.iter().map(|p| (*p, 0.)).collect(),
+            packs: level.packs.iter().copied().map(Pickup::new).collect(),
             charges: vec![],
             sequence: None,
             shots: vec![],
@@ -148,7 +259,10 @@ impl Combat {
             cooldown: 0.,
             fired: 0,
             recoil: 0.,
+            kick_pitch: 0.,
+            kick_roll: 0.,
             marker: 0.,
+            flash: None,
         }
     }
 }
@@ -195,25 +309,43 @@ impl Sim {
             .packs
             .iter()
             .enumerate()
-            .filter_map(|(i, &(q, t))| {
+            .filter_map(|(i, pack)| {
+                let q = pack.spec.pos;
                 let d = p.distance(q);
-                (t <= 0. && d < 1.5 && self.visible(p + Vec3::Y, q + Vec3::Y * 0.5, 0))
-                    .then_some((i, d))
+                (pack.respawn <= 0. && d < 1.5 && {
+                    let delta = q - p - Vec3::Y * 0.5;
+                    self.ray(
+                        p + Vec3::Y,
+                        delta.normalize_or_zero(),
+                        delta.length() - 0.08,
+                        0,
+                    )
+                    .is_none()
+                })
+                .then_some((i, d))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|x| x.0)
     }
     pub fn pickup(&mut self) {
         let Some(i) = self.nearby_pack() else { return };
-        let amount = (100. - self.player.hp).min(40.);
-        if amount <= 0. {
-            self.message("HEALTH FULL");
-            return;
+        if let Some(weapon) = self.combat.packs[i].spec.kind.weapon() {
+            if self.combat.weapon == weapon {
+                self.message("ALREADY EQUIPPED");
+                return;
+            }
+            self.combat.weapon = weapon;
+        } else {
+            let amount = (100. - self.player.hp).min(40.);
+            if amount <= 0. {
+                self.message("HEALTH FULL");
+                return;
+            }
+            self.player.hp += amount;
+            self.message(format!("+{amount:.0} HEALTH"));
         }
-        self.combat.packs[i].1 = 12.;
-        self.player.hp += amount;
+        self.combat.packs[i].respawn = 12.;
         self.world.sounds.push("pickup");
-        self.message(format!("+{amount:.0} HEALTH"))
     }
     fn trace(&self, o: Vec3, d: Vec3, far: f32) -> Target {
         let surface = self.ray(o, d, far, 0);
@@ -255,7 +387,7 @@ impl Sim {
                         if let Some((t, _)) = ray_box(
                             pos - Vec3::from_slice(&cell[12..]),
                             axis,
-                            half,
+                            half * vec3(cell[0], cell[5], cell[10]),
                             target.distance,
                         ) {
                             target = Target {
@@ -270,15 +402,29 @@ impl Sim {
         }
         target
     }
+    pub fn trigger_press(&mut self) {
+        if self.player.mode == Mode::Free
+            && self.player.recovery <= 0.
+            && self.combat.cooldown <= 1e-10
+        {
+            self.combat.cooldown += ROF[self.combat.weapon];
+            self.shoot();
+        }
+    }
     pub fn weapons(&mut self, dt: f32) {
         self.combat.marker -= dt;
+        if let Some((_, timer)) = &mut self.combat.flash {
+            *timer -= dt;
+            if *timer <= 0. {
+                self.combat.flash = None;
+            }
+        }
+        self.combat.kick_pitch *= (-9.5 * dt).exp();
+        self.combat.kick_roll *= (-11. * dt).exp();
         self.combat.recoil *= (-8.5 * dt).exp();
         self.combat.cooldown -= 1. / 120.;
         if self.input.fire && self.player.mode == Mode::Free && self.player.recovery <= 0. {
-            if self.combat.cooldown <= 1e-10 {
-                self.combat.cooldown += ROF[self.combat.weapon];
-                self.shoot()
-            }
+            self.trigger_press();
         } else {
             self.combat.cooldown = self.combat.cooldown.max(0.)
         }
@@ -292,7 +438,9 @@ impl Sim {
                 let b = &self.world.bodies[i];
                 c.pos = b.world(c.local);
                 c.out = b.grid.rot * c.normal;
-                if b.grid.cells[c.cell] != 0 || b.ray(c.pos + c.out * 0.01, -c.out, 0.3).is_some() {
+                let mut anchored = false;
+                b.region(c.local, Vec3::splat(0.3), |_| anchored = true);
+                if anchored {
                     return true;
                 }
             }
@@ -333,7 +481,7 @@ impl Sim {
                 let p = origin + d * h.distance + h.normal * 0.045;
                 self.combat.charges.push(Charge {
                     id: h.body,
-                    cell: h.cell,
+                    phase: self.world.rng.unit() * std::f32::consts::TAU,
                     local: b.local(p),
                     normal: b.grid.rot.conjugate() * h.normal,
                     pos: p,
@@ -346,9 +494,10 @@ impl Sim {
             return;
         }
         let mut start = self.muzzle();
+        let origin = self.player.pos + Vec3::Y * 1.3;
         let path = start - origin;
         if let Some(h) = self.ray(origin, path.normalize_or_zero(), path.length(), 0) {
-            start = origin + path.normalize_or_zero() * (h.distance - 0.03).max(0.);
+            start = origin + path.normalize_or_zero() * (h.distance - 0.015).max(0.);
         }
         let base = if (aim - start).dot(forward) > 0. {
             (aim - start).normalize_or_zero()
@@ -356,9 +505,27 @@ impl Sim {
             forward
         };
         self.combat.recoil = (self.combat.recoil + [0.34, 0.24, 0.7, 0.95, 0.18][w]).min(1.35);
+        self.combat.kick_pitch =
+            (self.combat.kick_pitch + [0.045, 0.032, 0.105, 0.16, 0.022][w]).min(0.3);
+        self.combat.kick_roll = (self.combat.kick_roll
+            + (self.world.rng.unit() - 0.5) * [0.014, 0.011, 0.032, 0.05, 0.009][w])
+            .clamp(-0.14, 0.14);
         self.combat.fired += 1;
         self.world.sounds.push(SOUNDS[w]);
-        self.world.puff(Kind::Flame, start, 3, 0.32);
+        let dir = if w == 3 {
+            trajectory(aim - start)
+        } else {
+            base
+        };
+        self.combat.flash = Some((start + dir * 0.4, 0.05));
+        for _ in 0..3 {
+            let r = &mut self.world.visual;
+            let p = start + dir * r.range(0.35, 0.65);
+            let v = vec3(r.range(-0.6, 0.6), r.range(-0.4, 0.8), r.range(-0.6, 0.6));
+            let life = r.range(0.06, 0.11);
+            self.world
+                .particle(Kind::Flash, p, v, vec3(255., 196., 106.) / 255., 0.28, life);
+        }
         if w == 3 {
             if self.combat.shots.iter().filter(|s| s.rocket).count() >= 48 {
                 let k = self.combat.shots.iter().position(|s| s.rocket).unwrap();
@@ -366,7 +533,10 @@ impl Sim {
             }
             self.combat.shots.push(Projectile {
                 pos: start,
-                vel: trajectory(aim - start) * 45.,
+                vel: {
+                    let launch = trajectory(aim - start);
+                    (if launch.dot(base) > 0. { launch } else { base }) * 45.
+                },
                 rocket: true,
                 life: 4.,
                 trail: 0.,
@@ -392,13 +562,31 @@ impl Sim {
                     .normalize()
             };
             let t = self.trace(start, dir, 120.);
+            if t.distance < 0.05 {
+                continue;
+            }
             let p = start + dir * t.distance;
             self.combat.lines.push(Line {
                 a: start,
                 b: p,
                 life: 0.45,
-                thick: if w == 4 { 0.025 } else { 0.016 },
+                thick: if w == 4 { 0.248 } else { 0.16 },
             });
+            if t.actor.is_some() || t.surface.is_some() {
+                let color = if w == 4 {
+                    vec3(255., 179., 77.)
+                } else {
+                    vec3(255., 217., 160.)
+                } / 255.;
+                for _ in 0..6 {
+                    let r = &mut self.world.visual;
+                    let vel = vec3(r.range(-2., 2.), r.range(0., 2.5), r.range(-2., 2.))
+                        .normalize_or_zero()
+                        * r.range(2., 5.);
+                    let life = r.range(0.25, 0.45);
+                    self.world.particle(Kind::Flash, p, vel, color, 0.15, life);
+                }
+            }
             if let Some((actor, part)) = t.actor {
                 self.combat.marker = 0.18;
                 self.world.sounds.push("hit");
@@ -408,10 +596,13 @@ impl Sim {
                     DAMAGE[w],
                     p,
                     dir,
-                    [2.2, 2.7, 4.2, 0., 15.][w],
+                    if self.level.actors[actor].path.is_empty() {
+                        [2., 2.5, 4., 0., 15.][w]
+                    } else {
+                        [2.2, 2.7, 4.2, 0., 15.][w]
+                    },
                 );
             } else if let Some(hit) = t.surface {
-                self.world.puff(Kind::Spark, p, 4, 0.52);
                 if hit.body >= VEHICLE {
                     continue;
                 }
@@ -442,7 +633,7 @@ impl Sim {
             }
         }
     }
-    fn damage_actor(
+    pub(crate) fn damage_actor(
         &mut self,
         i: usize,
         part: Option<usize>,
@@ -490,52 +681,82 @@ impl Sim {
             };
             detach.sort_by(|&a, &b| dist(a).total_cmp(&dist(b)));
             detach.truncate(n);
-            a.vel += dir * force;
         }
-        if dummy {
-            a.tilt = (a.tilt + 0.4).min(1.5)
+        let mut direction = flat(dir).normalize_or_zero();
+        if direction == Vec3::ZERO {
+            direction = if part.is_none() {
+                Vec3::Z
+            } else {
+                a.facing() * Vec3::Z
+            };
         }
-        if detach
+        if let Some(arm) = detach
             .iter()
-            .any(|&j| matches!(spec.parts[j].name.as_str(), "head" | "leftLeg" | "rightLeg"))
+            .position(|&j| spec.parts[j].name == "rightArm")
+            && let Some(gun) = spec.parts.iter().position(|p| p.name == "gun")
+            && a.parts[gun] > 0.
+            && !detach[..arm].contains(&gun)
         {
-            a.hp = 0.
+            detach.retain(|j| *j != gun);
+            detach.insert(arm + 1, gun);
+        }
+        let mut dropped = false;
+        for j in detach {
+            let piece = &spec.parts[j];
+            if matches!(piece.name.as_str(), "head" | "leftLeg" | "rightLeg") {
+                a.hp = 0.;
+            }
+            if piece.name == "rightArm" {
+                dropped = true;
+            }
+            let force = if dropped && piece.name == "gun" {
+                (force * 0.7).max(0.8)
+            } else {
+                force
+            };
+            self.combat
+                .loose
+                .push(Loose::sever(i, a, j, piece, direction, force));
+            a.parts[j] = 0.;
         }
         if a.hp <= 0. {
-            for (j, &hp) in a.parts.iter().enumerate() {
-                if hp > 0. && !detach.contains(&j) {
-                    detach.push(j)
-                }
-            }
+            self.combat
+                .loose
+                .push(Loose::topple(i, a, spec, direction, force));
             if dummy {
-                a.respawn = 8.
+                a.respawn = 8.;
             } else {
                 self.combat.kills += 1;
                 if part.is_some() {
                     self.world.sounds.push("kill");
-                    self.combat.packs.push((a.pos, 0.))
+                    self.combat.packs.push(Pickup::new(PickupSpec {
+                        pos: a.pos,
+                        kind: PickupKind::Health,
+                    }));
                 }
             }
-        }
-        for j in detach {
-            a.parts[j] = 0.;
-            let part = &spec.parts[j];
-            let pose = a.pose(part);
-            let pos = pose.transform_point3(part.center);
-            let rot = Quat::from_mat4(&pose);
-            let r = &mut self.world.rng;
-            self.combat.loose.push(Loose {
-                actor: i,
-                part: j,
-                pos,
-                rot,
-                vel: dir * force * 0.5 + Vec3::Y * r.range(1., 3.),
-                spin: vec3(r.range(-5., 5.), r.range(-5., 5.), r.range(-5., 5.)),
-                life: 8.,
-            });
+        } else if dummy {
+            a.tilt = (a.tilt
+                + if part.is_some() {
+                    0.4
+                } else {
+                    0.8 * ((force - 3.5) / 10.).max(0.)
+                })
+            .min(1.5);
+        } else if part.is_none() {
+            a.vel += dir * force;
         }
     }
     pub fn explode(&mut self, p: Vec3, blast: Blast) {
+        // Affect only bodies present before this blast severs new parts.
+        for v in &mut self.vehicles {
+            v.blast(p);
+        }
+        for l in &mut self.combat.loose {
+            if l.body.blast(p) {
+                l.rest = 0;
+            }
+        }
         let radius = 3.4 * (blast.radius / 2.5).max(0.5);
         let target = self.player.pos + Vec3::Y;
         let dist = p.distance(target);
@@ -566,15 +787,12 @@ impl Sim {
                 (fall * damage * exposure).round(),
                 p,
                 delta.normalize_or_zero(),
-                (11. * fall + 4.) * exposure,
+                if self.level.actors[i].path.is_empty() {
+                    (10. * fall + 3.5) * exposure
+                } else {
+                    (11. * fall + 4.) * exposure
+                },
             );
-        }
-        for (i, v) in self.vehicles.iter_mut().enumerate() {
-            let delta = v.pos - p;
-            if delta.length() < radius * 2. {
-                v.vel += (delta.normalize_or_zero() + Vec3::Y * 0.3) * blast.impulse * 15000.
-                    / (self.level.fleet[i].mass * (1. + delta.length_squared()));
-            }
         }
         self.world.blast(p, blast, true);
         self.camera.shake = (self.camera.shake + 0.5).min(0.6);
@@ -602,7 +820,9 @@ impl Sim {
                 if s.trail <= 0. {
                     s.trail = 0.03;
                     self.world.puff(Kind::Smoke, s.pos, 1, 0.35);
-                    self.world.puff(Kind::Flame, s.pos, 1, 0.28)
+                    if self.world.visual.chance(0.6) {
+                        self.world.puff(Kind::Flame, s.pos, 1, 0.32)
+                    }
                 }
                 let hit = self.trace(start, d, len + 0.2);
                 if hit.surface.is_some() || hit.actor.is_some() || s.pos.y < 0.1 {
@@ -631,8 +851,12 @@ impl Sim {
         self.combat.shots = shots;
     }
     pub fn actors(&mut self, dt: f32) {
-        for (_, t) in &mut self.combat.packs {
-            *t -= dt
+        for pickup in &mut self.combat.packs {
+            if pickup.respawn > 0. {
+                pickup.respawn -= dt;
+            } else {
+                pickup.yaw += dt * 1.2;
+            }
         }
         for i in 0..self.combat.actors.len() {
             let spec = &self.level.actors[i];
@@ -656,7 +880,7 @@ impl Sim {
             let eye = pos + Vec3::Y * 1.5;
             let see = flat(target - eye).length() < 28. && self.visible(eye, target, 0);
             let a = &mut self.combat.actors[i];
-            a.cooldown -= dt;
+            a.cooldown = (a.cooldown - dt).max(0.);
             a.recoil = (a.recoil - dt * 4.).max(0.);
             a.attack = see;
             let mut walk = Vec3::ZERO;
@@ -688,36 +912,34 @@ impl Sim {
             };
             let angle = to.x.atan2(to.z) - a.yaw;
             a.yaw += angle.sin().atan2(angle.cos()) * blend(6., dt);
-            a.phase += dt * if see { 2.2 } else { 10. };
-            a.stride = a.phase.sin() * if see { 0.035 } else { 0.62 };
-            let mut next = pos + (walk + a.vel) * dt - Vec3::Y * (4.905 * dt * dt);
-            a.vel.y -= 9.81 * dt;
-            let floor = self.floor(next.with_y(pos.y + 0.04));
-            let corrected = self.push(next.with_y(next.y.max(floor)), 0.3, 1.65, 0);
+            a.moving = walk != Vec3::ZERO;
+            a.phase += dt * if a.moving { 10. } else { 2.2 };
+            a.stride = a.phase.sin() * if a.moving { 0.62 } else { 0.035 };
+            let mut vel = a.vel;
+            let mut pos = a.pos;
+            let steps = ((walk + vel).length() * dt / 0.14).ceil().clamp(1., 24.) as usize;
+            let ds = dt / steps as f32;
+            for _ in 0..steps {
+                let old = pos;
+                pos += (walk + vel) * ds - Vec3::Y * (4.905 * ds * ds);
+                vel.y -= 9.81 * ds;
+                let floor = self.floor(pos.with_y(old.y + 0.04));
+                if pos.y <= floor {
+                    pos.y = floor;
+                    vel.y = 0.;
+                }
+                let corrected = self.push(pos, 0.3, 1.65, 0);
+                let normal = flat(corrected - pos).normalize_or_zero();
+                vel -= normal * vel.dot(normal).min(0.);
+                pos = corrected;
+            }
+            let drag = (-dt * if vel.y == 0. { 5. } else { 0.12 }).exp();
             let a = &mut self.combat.actors[i];
-            if next.y <= floor {
-                a.vel.y = 0.
-            }
-            next = corrected;
-            a.pos = next;
-            a.vel.x *= (-4. * dt).exp();
-            a.vel.z *= (-4. * dt).exp();
+            a.pos = pos;
+            a.vel = vec3(vel.x * drag, vel.y, vel.z * drag);
         }
-        self.combat.loose.retain_mut(|l| {
-            l.life -= dt;
-            let h = self.level.actors[l.actor].parts[l.part].size * 0.5;
-            let floor = self.world.floor(l.pos);
-            l.vel.y -= dt * 9.81;
-            l.pos += l.vel * dt;
-            l.rot = (Quat::from_scaled_axis(l.spin * dt) * l.rot).normalize();
-            let extent = (Mat3::from_quat(l.rot).abs() * h).y;
-            if l.pos.y < floor + extent && l.vel.y < 0. {
-                l.pos.y = floor + extent;
-                l.vel.y *= -0.2;
-                l.vel *= 0.8;
-                l.spin *= 0.85;
-            }
-            l.life > 0.
-        });
+        for l in &mut self.combat.loose {
+            l.update(&self.world, if dt == STEP { rigid::DT } else { dt as f64 });
+        }
     }
 }

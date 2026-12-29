@@ -17,7 +17,7 @@ pub struct Level {
     pub palette: Vec<[u8; 4]>,
     pub grids: Vec<Grid>,
     pub actors: Vec<ActorSpec>,
-    pub packs: Vec<Vec3>,
+    pub packs: Vec<PickupSpec>,
     pub pack: Model,
     pub fleet: Vec<VehicleSpec>,
     pub weapons: Vec<Rig>,
@@ -105,6 +105,8 @@ pub struct VehicleSpec {
     #[serde(default)]
     pub flight: bool,
     #[serde(default)]
+    pub retractable_gear: bool,
+    #[serde(default)]
     pub tracked: bool,
     pub model: Model,
     pub driver: Model,
@@ -134,4 +136,28 @@ pub struct Rig {
     pub fall: Pose,
     pub walk: Vec<Pose>,
     pub sprint: Vec<Pose>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum PickupKind {
+    Health,
+    Pistol,
+    Rifle,
+    Shotgun,
+}
+impl PickupKind {
+    pub fn weapon(self) -> Option<usize> {
+        match self {
+            Self::Health => None,
+            Self::Pistol => Some(0),
+            Self::Rifle => Some(1),
+            Self::Shotgun => Some(2),
+        }
+    }
+}
+#[derive(Clone, Copy, Deserialize)]
+pub struct PickupSpec {
+    pub pos: Vec3,
+    pub kind: PickupKind,
 }

@@ -1,5 +1,7 @@
 use volta::glam::{IVec3, Mat3, Mat4, Quat, Vec3, Vec4, ivec3, vec3};
 mod animation;
+#[cfg(not(target_arch = "wasm32"))]
+mod benchmark;
 mod climbing;
 mod combat;
 mod game;
@@ -9,6 +11,7 @@ mod meshing;
 mod physics;
 mod pointer;
 mod render;
+mod rigid;
 mod ui;
 mod vehicle;
 mod voxel;
@@ -18,6 +21,8 @@ use ui::{Hud, Prefs};
 use volta::{AutoSave, Context, Game, Key, RenderContext, SaveSlot, Saves, Stage};
 
 struct ProxyClimb {
+    #[cfg(not(target_arch = "wasm32"))]
+    benchmark: Option<benchmark::Benchmark>,
     sim: Sim,
     renderer: Option<render::Renderer>,
     hud: Hud,
@@ -28,6 +33,33 @@ struct ProxyClimb {
     quality: u8,
 }
 impl ProxyClimb {
+    fn advance(&mut self, ctx: &mut Context<'_>, dt: f32) {
+        let s = &mut self.sim;
+        let dt = dt.clamp(0., 0.1);
+        if dt <= 0. || !dt.is_finite() {
+            return;
+        }
+
+        self.accumulator += dt as f64;
+        let start = web_time::Instant::now();
+        for _ in 0..12 {
+            if self.accumulator + 1e-10 < 1. / 120. {
+                break;
+            }
+            s.tick();
+            self.accumulator = (self.accumulator - 1. / 120.).max(0.);
+            if start.elapsed().as_secs_f32() >= 0.008 {
+                self.accumulator %= 1. / 120.;
+                break;
+            }
+        }
+        s.present(dt, (self.accumulator as f32 / STEP).min(1.));
+        for sound in s.world.sounds.drain(..).take(24) {
+            if self.hud.sound {
+                ctx.audio.play(sound).volume(1.)
+            }
+        }
+    }
     fn pause(&mut self) {
         if self.locked {
             pointer::lock(false);
@@ -76,6 +108,13 @@ impl Stage for ProxyClimb {
         }
     }
     fn update(&mut self, ctx: &mut Context<'_>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(bench) = &mut self.benchmark {
+            self.hud.paused = false;
+            let dt = bench.update(&mut self.sim);
+            self.advance(ctx, dt);
+            return;
+        }
         let last = self.hud.mouse;
         self.hud.mouse = ctx.input.mouse_position();
         if ctx.input.frame_input().interrupted || ctx.input.key_pressed(Key::Escape) {
@@ -126,6 +165,7 @@ impl Stage for ProxyClimb {
         }
         let frame = keys.frame_input();
         let fired = (frame.buttons_down | frame.buttons_pressed) & 1 != 0;
+        let tap = frame.buttons_pressed & 1 != 0 && !self.trigger_blocked;
         if !fired {
             self.trigger_blocked = false
         }
@@ -161,30 +201,11 @@ impl Stage for ProxyClimb {
             interact: s.input.interact || keys.key_pressed(Key::E),
             detonate: s.input.detonate || keys.key_pressed(Key::F),
         };
-        let dt = ctx.delta.clamp(0., 0.1);
-        if dt <= 0. || !dt.is_finite() {
-            return;
+        // A press and release can both fit between 120 Hz ticks.
+        if tap {
+            s.trigger_press();
         }
-
-        self.accumulator += dt as f64;
-        let start = web_time::Instant::now();
-        for _ in 0..12 {
-            if self.accumulator + 1e-10 < 1. / 120. {
-                break;
-            }
-            s.tick();
-            self.accumulator = (self.accumulator - 1. / 120.).max(0.);
-            if start.elapsed().as_secs_f32() >= 0.008 {
-                self.accumulator %= 1. / 120.;
-                break;
-            }
-        }
-        s.present(dt, (self.accumulator as f32 / STEP).min(1.));
-        for sound in s.world.sounds.drain(..).take(24) {
-            if self.hud.sound {
-                ctx.audio.play(sound).volume(1.)
-            }
-        }
+        self.advance(ctx, ctx.delta);
     }
     fn draw(&mut self, rc: &mut dyn RenderContext) {
         rc.clear(volta::Color::from_hex(0x8fb8d8));
@@ -221,12 +242,22 @@ fn start(saves: &Saves, now: u64) -> Result<ProxyClimb, String> {
         let _ = saves;
         volta::Storage::browser("proxy-climb.settings.v1").open_with(Prefs::default, load)?
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    let benchmark =
+        std::env::args().any(|arg| matches!(arg.as_str(), "--benchmark" | "--benchmark-60"));
+    #[cfg(not(target_arch = "wasm32"))]
+    let now = if benchmark { 41 } else { now };
     let sim = Sim::new(level::Level::load()?, now);
     let hud = Hud::paused();
     Ok(ProxyClimb {
+        #[cfg(not(target_arch = "wasm32"))]
+        benchmark: benchmark.then(benchmark::Benchmark::default),
         sim,
         renderer: None,
         hud,
+        #[cfg(not(target_arch = "wasm32"))]
+        quality: if benchmark { 0 } else { settings.quality() },
+        #[cfg(target_arch = "wasm32")]
         quality: settings.quality(),
         settings,
         accumulator: 0.,
@@ -238,7 +269,15 @@ volta::game!(
     Game::new("PROXY CLIMB — RPG DESTRUCTION")
         .window_size(1280, 800)
         .min_size(460, 270)
-        .fps_limit(144),
+        .fps_limit(
+            if cfg!(not(target_arch = "wasm32"))
+                && std::env::args().any(|arg| arg == "--benchmark-60")
+            {
+                60
+            } else {
+                144
+            }
+        ),
     start
 );
 

@@ -1,0 +1,399 @@
+//! Measurements from 68b56e4's CPU harness, seed 41. See PARITY.md.
+use super::*;
+
+#[derive(serde::Deserialize)]
+struct Original {
+    packs: Vec<(String, f32, f32, f32)>,
+    motion: Vec<[f32; 8]>,
+    weapons: Vec<Vec<[f32; 4]>>,
+    vehicles: Vec<Vec<[f32; 11]>>,
+    rocket: Vec<f32>,
+    fall: Vec<[f32; 8]>,
+    cannon: Vec<CannonFrame>,
+    craters: Vec<[usize; 5]>,
+    bores: Vec<Vec<[usize; 2]>>,
+}
+#[derive(serde::Deserialize)]
+struct CannonFrame(usize, f32, f32, u64, Vec<(usize, usize)>);
+
+fn original() -> Original {
+    serde_json::from_str(include_str!("../../tests/fixtures/original-68b56e4.json")).unwrap()
+}
+
+#[test]
+fn motion_and_sprint_camera() {
+    let mut s = empty(41);
+    for frame in original().motion {
+        while s.ticks < frame[0] as u64 {
+            let i = s.ticks + 1;
+            s.input.forward = f32::from(i <= 120);
+            s.input.sprint = i <= 60;
+            s.input.side = f32::from(i > 60 && i <= 180);
+            s.input.space = i == 121;
+            advance(&mut s, 1);
+        }
+        assert!(
+            s.player.pos.distance(Vec3::from_slice(&frame[1..])) < 0.00005,
+            "{frame:?} {:?}",
+            s.player.pos
+        );
+        assert!(
+            s.player.vel.distance(Vec3::from_slice(&frame[4..])) < 0.00005,
+            "{frame:?} {:?}",
+            s.player.vel
+        );
+        assert!(
+            (s.camera.fov - frame[7]).abs() < 0.0001,
+            "{frame:?} {}",
+            s.camera.fov
+        );
+    }
+}
+
+#[test]
+fn pickups_are_typed_and_reusable() {
+    let mut s = city(41);
+    s.world.bodies.clear();
+    s.vehicles.clear();
+    let data = original();
+    assert_eq!(s.combat.packs.len(), data.packs.len());
+    for (i, (kind, x, y, z)) in data.packs.iter().enumerate() {
+        let pos = vec3(*x, *y, *z);
+        assert_eq!(s.combat.packs[i].spec.pos, pos);
+        s.player.pos = pos;
+        s.player.hp = 65.;
+        s.combat.weapon = 4;
+        s.pickup();
+        if kind == "health" {
+            assert_eq!(s.player.hp, 100.);
+            assert_eq!(s.combat.weapon, 4);
+        } else {
+            assert_eq!(s.player.hp, 65.);
+            assert_eq!(combat::NAMES[s.combat.weapon], kind.to_uppercase());
+        }
+        assert_eq!(s.nearby_pack(), None);
+        s.actors(12.);
+        assert_eq!(s.nearby_pack(), Some(i));
+        s.pickup();
+        assert_eq!(s.nearby_pack(), Some(i));
+    }
+}
+
+#[test]
+fn weapon_cadence_and_recoil() {
+    let data = original();
+    let velocity = combat::trajectory(vec3(23., 7., -53.)) * 45.;
+    assert!(velocity.distance(Vec3::from_slice(&data.rocket)) < 0.00005);
+    let mut s = empty(41);
+    for (w, series) in data.weapons.iter().enumerate() {
+        s.combat = combat::Combat::new(&s.level);
+        s.combat.actors.clear();
+        s.combat.weapon = w;
+        s.input.fire = true;
+        s.ticks = 0;
+        for &[tick, shots, load, pitch] in series {
+            while s.ticks < tick as u64 {
+                advance(&mut s, 1);
+            }
+            assert_eq!(s.combat.fired, shots as u64);
+            assert!((s.combat.recoil - load).abs() < 1e-5);
+            assert!((s.combat.kick_pitch - pitch).abs() < 1e-5);
+        }
+    }
+}
+
+#[test]
+fn fleet_acceleration_turn_brake_and_flight() {
+    let mut s = city(41);
+    s.world.bodies.clear();
+    s.combat.actors.clear();
+    for (i, frames) in original().vehicles.iter().enumerate() {
+        s.player.mode = Mode::Drive(i);
+        let spec = &s.level.fleet[i];
+        let flight = spec.flight;
+        let y = spec.pos.y;
+        let mut v = vehicle::Vehicle::new(spec);
+        v.pos = Vec3::Y * spec.pos.y;
+        s.vehicles[i] = v;
+        let mut step = 0;
+        let mut worst = [0f32; 3];
+        for frame in frames {
+            while step < frame[0] as usize {
+                step += 1;
+                s.input.forward = f32::from(step <= 240);
+                s.input.side = -f32::from(step > 120 && step <= 240);
+                s.input.space = if flight { step <= 120 } else { step > 240 };
+                s.input.ctrl = flight && step > 240;
+                s.drive(STEP);
+            }
+            let v = &s.vehicles[i];
+            let dp = v.pos.distance(Vec3::from_slice(&frame[1..]));
+            let dv = v.vel.distance(Vec3::from_slice(&frame[4..]));
+            let dr = (v.rot - Quat::from_slice(&frame[7..])).length();
+            for (m, d) in worst.iter_mut().zip([dp, dv, dr]) {
+                *m = m.max(d);
+            }
+        }
+        assert!(
+            worst.iter().all(|&e| e < 0.00001),
+            "{} {worst:?}",
+            s.level.fleet[i].name
+        );
+        s.vehicles[i].pos = vec3(120., y, 120.);
+    }
+}
+
+#[test]
+fn lethal_torso_hit_topples_one_body() {
+    let mut s = city(41);
+    s.world.bodies.clear();
+    s.vehicles.clear();
+    let pos = Vec3::X * 140.;
+    s.combat.actors[4].pos = pos;
+    s.damage_actor(4, Some(0), 22., pos, -Vec3::Z, 2.);
+    assert_eq!(s.combat.loose.len(), 1);
+    assert_eq!(s.combat.loose[0].pieces.len(), 6);
+    for row in original().fall {
+        while s.ticks < row[0] as u64 {
+            s.tick();
+        }
+        let b = &s.combat.loose[0].body;
+        let dp = b.pos.as_vec3().distance(Vec3::from_slice(&row[1..]));
+        let dr = (b.rot.as_quat() - Quat::from_slice(&row[4..])).length();
+        assert!(dp < 0.0001 && dr < 0.0001, "{row:?} {:?} {dp} {dr}", b.pos);
+    }
+}
+
+#[test]
+fn losing_the_firing_arm_drops_the_gun() {
+    let mut s = city(41);
+    let pos = s.combat.actors[0].pos;
+    s.damage_actor(0, Some(3), 14., pos, -Vec3::Z, 2.7);
+    assert_eq!(s.combat.actors[0].hp, 36.);
+    assert_eq!(s.combat.loose.len(), 2);
+    assert_eq!(s.combat.actors[0].parts[6], 0.);
+    s.player.pos = pos + Vec3::Z * 3.;
+    s.world.bodies.clear();
+    s.actors(STEP);
+    assert!(s.combat.actors[0].attack && s.combat.shots.is_empty());
+}
+#[test]
+fn repeated_bores_and_material_craters() {
+    let mut s = empty(41);
+    let data = original();
+    for ([id, kind, lost, tint, damage], series) in data.craters.into_iter().zip(data.bores) {
+        s.world.bodies.clear();
+        s.world.next_id = id;
+        block(
+            &mut s,
+            vec3(-1.5, 0., -1.5),
+            IVec3::splat(12),
+            kind as u8,
+            true,
+        );
+        s.world.carve(
+            vec3(0., 1.5, 1.5),
+            Blast {
+                radius: 1.6,
+                power: 1.,
+                impulse: 0.,
+                fire: 0.,
+            },
+            0,
+        );
+        let b = &s.world.bodies[0];
+        let count = |v: &[u8]| v.iter().filter(|&&x| x != 0).count();
+        assert_eq!(
+            [1728 - b.alive, count(&b.tint), count(&b.damage)],
+            [lost, tint, damage],
+            "crater material {kind}"
+        );
+        s.world.bodies.clear();
+        let body = block(
+            &mut s,
+            vec3(-0.5, 0., -0.25),
+            ivec3(4, 8, 2),
+            kind as u8,
+            true,
+        );
+        for expected in series {
+            s.world.bore(
+                body,
+                vec3(0., 1.1, 0.26),
+                -Vec3::Z,
+                Tool {
+                    power: 0.3,
+                    radius: 0.08,
+                    length: 0.4,
+                    max: 4,
+                    impulse: 0.,
+                },
+            );
+            let b = &s.world.bodies[0];
+            assert_eq!(
+                [64 - b.alive, b.damage.iter().map(|&x| x as usize).sum()],
+                expected,
+                "bore material {kind}"
+            );
+        }
+    }
+}
+
+#[test]
+fn one_round_shatters_two_panes_independently() {
+    // The archived voxel harness returns 8 surviving wooden cells and
+    // 225 chips for a pair of horizontal 10 × 11 panes with a wood divider.
+    let mut s = empty(41);
+    let id = block(&mut s, vec3(-2.625, 0., -1.375), ivec3(21, 1, 11), 1, true);
+    let wood = s.world.palette.iter().position(|c| c[0] == 3).unwrap() as u8;
+    for row in s.world.bodies[0].grid.cells.chunks_mut(21) {
+        row[10] = wood;
+    }
+    s.world.bore(
+        id,
+        Vec3::Y * 0.251,
+        -Vec3::Y,
+        Tool {
+            power: 2.,
+            radius: 0.28,
+            length: 0.4,
+            max: 5,
+            impulse: 0.,
+        },
+    );
+    assert_eq!(s.world.bodies[0].alive, 8);
+    assert_eq!(
+        s.world
+            .particles
+            .iter()
+            .filter(|p| p.kind == Kind::Chip)
+            .count(),
+        225
+    );
+}
+
+#[test]
+fn cannon_replay() {
+    let mut s = city(41);
+    let before: Vec<_> = s
+        .world
+        .bodies
+        .iter()
+        .filter(|b| b.grid.fixed)
+        .map(|b| (b.grid.id, b.alive))
+        .collect();
+    for _ in 0..840 {
+        s.tick();
+        s.tick();
+        s.present(1. / 60., 0.);
+    }
+    s.player.pos = vec3(10., 0., 14.);
+    s.player.prev = s.player.pos;
+    s.camera.yaw = 0.;
+    s.camera.pitch = 0.02;
+    s.present(1., 1.);
+    s.input.fire = true;
+    let mut frame = 0;
+    for CannonFrame(next, x, z, shots, hits) in original().cannon {
+        while frame < next {
+            s.tick();
+            s.tick();
+            s.present(1. / 60., 0.);
+            frame += 1;
+        }
+        assert!(
+            s.player.pos.distance(vec3(x, 0., z)) < 0.00001,
+            "sideways drift at frame {frame}"
+        );
+        assert_eq!(s.combat.fired, shots);
+        // Spread, animated muzzle position and the two random streams
+        // vary. Check the actual structures struck and report the totals
+        // separately. Do not equate these checks with voxel equality.
+        let mut damaged = vec![];
+        for &(id, initial) in &before {
+            let current = s.world.find(id).map_or(0, |i| s.world.bodies[i].alive);
+            if current < initial {
+                damaged.push((id, initial - current));
+            }
+        }
+        assert!(
+            damaged.iter().map(|p| p.0).eq(hits.iter().map(|p| p.0)),
+            "frame {frame}: {damaged:?} vs {hits:?}"
+        );
+        // Compare absolute errors before summing, so extra damage to
+        // one structure can't cancel missing damage on another.
+        let loss: usize = hits.iter().map(|p| p.1).sum();
+        let diff: usize = damaged
+            .iter()
+            .zip(&hits)
+            .map(|(a, b)| a.1.abs_diff(b.1))
+            .sum();
+        assert!(diff * 10 <= loss, "frame {frame}: {damaged:?} vs {hits:?}");
+    }
+    assert!(s.world.particles.iter().any(|p| p.kind == Kind::Chip));
+}
+
+#[test]
+fn contact_damage_requires_fast_rubble_and_has_a_per_body_cooldown() {
+    let mut s = empty(41);
+    block(&mut s, vec3(-0.25, 0., -0.95), ivec3(2, 4, 2), 6, false);
+    s.world.bodies[0].vel = Vec3::Z * 8.;
+    s.rubble_damage();
+    assert_eq!(s.player.hp, 100.);
+    let b = &mut s.world.bodies[0];
+    b.grid.origin.z += 0.2;
+    b.update_bounds();
+    s.rubble_damage();
+    let hp = 100. - ((8. - 4.5) * s.world.bodies[0].mass.cbrt() * 1.1).round();
+    assert_eq!(s.player.hp, hp);
+    s.ticks = 36;
+    s.rubble_damage();
+    assert_eq!(s.player.hp, hp);
+    s.ticks += 2;
+    s.rubble_damage();
+    assert_eq!(s.player.hp, hp * 2. - 100.);
+}
+
+#[test]
+fn rapid_taps_do_not_skip_frames_or_bypass_cooldown() {
+    let mut s = empty(41);
+    s.combat.weapon = 0;
+    s.trigger_press();
+    assert_eq!(s.combat.fired, 1);
+    assert_eq!(s.ticks, 0);
+    s.trigger_press();
+    advance(&mut s, 19);
+    s.trigger_press();
+    assert_eq!(s.combat.fired, 1);
+    advance(&mut s, 1);
+    s.trigger_press();
+    assert_eq!(s.combat.fired, 2);
+    s.hurt(110.);
+    assert_eq!(s.combat.recoil, 0.);
+    assert_eq!(s.combat.kick_pitch, 0.);
+}
+
+#[test]
+fn charge_stays_attached_to_neighbor_and_detonates_when_cut_free() {
+    let mut s = empty(41);
+    block(&mut s, vec3(-1., 0., -3.), ivec3(12, 12, 1), 5, true);
+    s.combat.weapon = 5;
+    s.trigger_press();
+    let charge = &s.combat.charges[0];
+    let b = &mut s.world.bodies[0];
+    let host = b.at(charge.pos - charge.out * 0.08).unwrap();
+    b.remove(host);
+    s.weapons(STEP);
+    assert_eq!(s.combat.charges.len(), 1);
+    let b = &mut s.world.bodies[0];
+    let mut neighbors = vec![];
+    b.region(s.combat.charges[0].local, Vec3::splat(0.3), |j| {
+        neighbors.push(j)
+    });
+    for j in neighbors {
+        b.remove(j);
+    }
+    s.weapons(STEP);
+    assert!(s.combat.charges.is_empty());
+    assert!(s.world.sounds.contains(&"explosion"));
+}

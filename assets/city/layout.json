@@ -4522,61 +4522,17 @@
     }
   ],
   "packs": [
-    [
-      5,
-      0,
-      0
-    ],
-    [
-      -15,
-      0,
-      8
-    ],
-    [
-      20,
-      0,
-      30
-    ],
-    [
-      -25,
-      0,
-      -20
-    ],
-    [
-      8,
-      0,
-      8
-    ],
-    [
-      -10,
-      0,
-      20
-    ],
-    [
-      25,
-      0,
-      -15
-    ],
-    [
-      -5,
-      0,
-      -35
-    ],
-    [
-      -5,
-      0,
-      -2
-    ],
-    [
-      18,
-      0,
-      12
-    ],
-    [
-      -30,
-      0,
-      30
-    ]
+    {"pos": [5, 0, 0], "kind": "health"},
+    {"pos": [-15, 0, 8], "kind": "health"},
+    {"pos": [20, 0, 30], "kind": "health"},
+    {"pos": [-25, 0, -20], "kind": "health"},
+    {"pos": [8, 0, 8], "kind": "health"},
+    {"pos": [-10, 0, 20], "kind": "health"},
+    {"pos": [25, 0, -15], "kind": "health"},
+    {"pos": [-5, 0, -35], "kind": "health"},
+    {"pos": [-5, 0, -2], "kind": "pistol"},
+    {"pos": [18, 0, 12], "kind": "rifle"},
+    {"pos": [-30, 0, 30], "kind": "shotgun"}
   ],
   "fleet": [
     {
@@ -4717,6 +4673,7 @@
     },
     {
       "name": "F-35B LIGHTNING II",
+      "retractableGear": true,
       "flight": true,
       "mass": 10000,
       "acceleration": 18,

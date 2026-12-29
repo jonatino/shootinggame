@@ -11,6 +11,8 @@ pub struct Sample<'a> {
     aim: &'a Pose,
     pitch: f32,
     recoil: f32,
+    muzzle_delta: Mat4,
+    weapon_start: usize,
     landing: f32,
 }
 impl Sim {
@@ -35,7 +37,15 @@ impl Sim {
         } else {
             (&rig.down, pitch / 1.25)
         };
+        // The baked kick includes 0.14 radians of pitch per unit load.
+        // Apply only the residual from the two independently damped angles.
+        let extra = 0.72 * (self.combat.kick_pitch - 0.14 * self.combat.recoil);
+        let tilt =
+            Quat::from_rotation_x(extra) * Quat::from_rotation_z(self.combat.kick_roll * 0.8);
+        let grip = vec3(rig.idle.muzzle.x, 1.48, 0.);
         Sample {
+            weapon_start: self.level.leg_starts[1] + 5,
+            muzzle_delta: Mat4::from_rotation_translation(tilt, grip - tilt * grip),
             rig,
             a,
             b,
@@ -48,7 +58,10 @@ impl Sim {
         }
     }
     pub fn muzzle(&self) -> Vec3 {
-        let pos = self.sample().point(|p| p.muzzle);
+        let sample = self.sample();
+        let pos = sample
+            .muzzle_delta
+            .transform_point3(sample.point(|p| p.muzzle));
         self.presented + Quat::from_rotation_y(self.player.heading) * pos
     }
 }
@@ -70,11 +83,16 @@ impl Sample<'_> {
         let q = offset(&self.rig.kick, self.recoil)
             * offset(self.aim, self.pitch)
             * idle.slerp(walk, self.weight);
-        Mat4::from_scale_rotation_translation(
+        let m = Mat4::from_scale_rotation_translation(
             scale,
             q,
             self.point(|p| p.bones[i].w_axis.truncate()),
-        )
+        );
+        if i >= self.weapon_start {
+            self.muzzle_delta * m
+        } else {
+            m
+        }
     }
 }
 

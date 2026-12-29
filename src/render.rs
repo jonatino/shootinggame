@@ -87,11 +87,89 @@ pub struct Renderer {
     pass: mesh::MeshPass,
     material: w::BindGroup,
     shapes: Vec<GeometryBuffers>,
+    tracer: usize,
+    rocket: usize,
     identity: w::Buffer,
     instances: FxHashMap<usize, w::Buffer>,
     surfaces: FxHashMap<usize, Surface>,
     effects: Vec<w::Buffer>,
     belt_phase: FxHashMap<usize, [f32; 2]>,
+}
+// Two matrices, camera, options, one muzzle and four local lights.
+const FRAME_FLOATS: usize = 40 + 5 * 8;
+fn point_lights(sim: &Sim, frame: &mut [f32; FRAME_FLOATS]) {
+    let mut lights = frame[40..].as_chunks_mut::<8>().0.iter_mut();
+    let write = |slot: &mut [f32], pos: Vec3, reach: f32, rgb: Vec3, peak: f32| {
+        slot[..4].copy_from_slice(&pos.extend(reach).to_array());
+        slot[4..].copy_from_slice(&rgb.extend(peak).to_array());
+    };
+    let muzzle = lights.next().unwrap();
+    if let Some((at, life)) = sim.combat.flash {
+        write(
+            muzzle,
+            at,
+            14.,
+            vec3(255., 196., 106.) / 255.,
+            1.5 + life * 40.,
+        );
+    }
+    for p in sim
+        .world
+        .particles
+        .iter()
+        .rev()
+        .filter(|p| p.kind == Kind::Light)
+    {
+        let Some(slot) = lights.next() else { return };
+        write(
+            slot,
+            p.pos,
+            p.size * 5.,
+            p.color,
+            (2.2 + 0.55 * p.size) * (1. - p.age / p.life).powi(2),
+        );
+    }
+    if lights.len() == 0 || sim.world.fires.is_empty() {
+        return;
+    }
+    // Group nearby burning cells. The brightest close clusters get the
+    // remaining slots after blast flashes.
+    let mut clusters = FxHashMap::<IVec3, (Vec3, f32)>::default();
+    for f in &sim.world.fires {
+        if let Some(i) = sim.world.find(f.id) {
+            let b = &sim.world.bodies[i];
+            if b.grid.cells[f.cell] == 0 {
+                continue;
+            }
+            let pos = b.pos(f.cell);
+            let (sum, count) = clusters.entry((pos / 3.).floor().as_ivec3()).or_default();
+            *sum += pos;
+            *count += 1.;
+        }
+    }
+    let mut ranked: Vec<_> = clusters
+        .into_values()
+        .map(|(sum, n)| {
+            let center = sum / n;
+            let score = n / (1. + center.distance_squared(sim.camera.pos) / 400.);
+            (center, n, score)
+        })
+        .collect();
+    ranked.sort_unstable_by(|a, b| b.2.total_cmp(&a.2));
+    let first = 4 - lights.len();
+    for (i, (slot, (center, n, _))) in lights.zip(ranked).enumerate() {
+        let phase = (first + i) as f32 * 1.7;
+        let flicker = 0.7
+            + 0.18 * (sim.time * 23. + phase).sin()
+            + 0.12 * (sim.time * 7.3 + phase * 2.).sin();
+        write(
+            slot,
+            center + Vec3::Y * 0.6,
+            9.,
+            vec3(255., 138., 58.) / 255.,
+            (0.55 + n * 0.12).min(2.6) * flicker,
+        );
+    }
 }
 const SHADOW: [u32; 3] = [2048, 1024, 1];
 fn node_key(node: &Node) -> usize {
@@ -109,7 +187,7 @@ impl Renderer {
             device,
             gpu.surface.texture().format(),
             include_str!("city.wgsl"),
-            56 * 4,
+            (FRAME_FLOATS * 4) as u64,
             SHADOW[quality as usize],
         );
         let material = pass.material(&mesh::attachment(
@@ -119,7 +197,7 @@ impl Renderer {
             w::TextureFormat::Rgba8Unorm,
         ));
         let depth = mesh::attachment(device, 1, 1, w::TextureFormat::Depth24Plus);
-        let shapes = level
+        let mut shapes: Vec<_> = level
             .geometry
             .iter()
             .map(|g| {
@@ -133,6 +211,10 @@ impl Renderer {
                 GeometryBuffers::new(device, &m)
             })
             .collect();
+        let tracer = shapes.len();
+        shapes.push(GeometryBuffers::new(device, &meshing::projectile(6, false)));
+        let rocket = shapes.len();
+        shapes.push(GeometryBuffers::new(device, &meshing::projectile(8, true)));
         let identity = buffer(
             device,
             &[instance(Mat4::IDENTITY, Vec3::ONE)],
@@ -174,6 +256,8 @@ impl Renderer {
             pass,
             material,
             shapes,
+            tracer,
+            rocket,
             identity,
             instances,
             surfaces: Default::default(),
@@ -254,10 +338,10 @@ impl Renderer {
             * view::look_to_mat4(eye, cam.dir, Vec3::Y);
         let sun = directx::orthographic(-80., 80., -80., 80., 0.5, 220.)
             * view::look_at_mat4(vec3(40., 60., 25.), Vec3::ZERO, Vec3::Y);
-        let mut frame = [0.; 56];
+        let mut frame = [0.; FRAME_FLOATS];
         frame[..16].copy_from_slice(&view.to_cols_array());
         frame[16..32].copy_from_slice(&sun.to_cols_array());
-        let hurt = (sim.player.hurt * 3.).max(if sim.player.hp <= 25. {
+        let hurt = (sim.player.hurt * 4.).max(if sim.player.hp < 30. {
             0.75 + 0.2 * (sim.time * 7.).sin()
         } else {
             0.
@@ -272,27 +356,7 @@ impl Renderer {
             hurt,
             aspect,
         ]);
-        let mut lights = 0;
-        for p in sim
-            .world
-            .particles
-            .iter()
-            .rev()
-            .filter(|p| p.kind == Kind::Light)
-            .take(4)
-        {
-            frame[40 + lights * 4..44 + lights * 4]
-                .copy_from_slice(&p.pos.extend(p.size * (1. - p.age / p.life)).to_array());
-            lights += 1;
-        }
-        for f in sim.world.fires.iter().take(4 - lights) {
-            if let Some(i) = sim.world.find(f.id) {
-                let p = sim.world.bodies[i].pos(f.cell);
-                frame[40 + lights * 4..44 + lights * 4]
-                    .copy_from_slice(&p.extend(2. + (sim.time * 23.).sin()).to_array());
-                lights += 1;
-            }
-        }
+        point_lights(sim, &mut frame);
         let mut draws = vec![];
         let mut scene = Scene {
             shapes: &self.shapes,
@@ -308,15 +372,19 @@ impl Renderer {
             vec3(143., 184., 216.).extend(255.) / 255.,
             true,
         );
-        scene.shape(
-            s.plane,
+        // The plane was vertex-lit. Its four distant corners are outside
+        // all local lights, so only apply the directional light and sky.
+        scene.push(
+            &self.shapes[s.plane],
+            &self.identity,
+            1,
             transform(
                 Vec3::ZERO,
                 Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2),
                 Vec3::splat(260.),
             ),
             vec3(111., 143., 79.).extend(255.) / 255.,
-            false,
+            [-1., 0., 0.],
         );
         for b in &sim.world.bodies {
             let alpha = if b.sleeping || b.grid.fixed {
@@ -337,8 +405,8 @@ impl Renderer {
                             &self.identity,
                             1,
                             model,
-                            Vec3::ONE.extend(if cam.faded.contains(&b.grid.id) {
-                                0.18
+                            Vec3::ONE.extend(if i == 0 && cam.faded.contains(&b.grid.id) {
+                                0.14
                             } else if i == 1 {
                                 0.38
                             } else {
@@ -369,6 +437,10 @@ impl Renderer {
                     _ => Quat::IDENTITY,
                 };
                 let mut pivot = node.pivot;
+                if matches!(node.joint.as_str(), "front" | "wheel") {
+                    pivot.y += v.suspension
+                        [2 * usize::from(node.pivot.x > 0.) + usize::from(node.pivot.z > 0.)];
+                }
                 if node.joint == "gear" {
                     if v.gear < 0.08 {
                         continue;
@@ -391,21 +463,38 @@ impl Renderer {
             }
         }
         for l in &sim.combat.loose {
-            let p = &s.actors[l.actor].parts[l.part];
-            scene.model(
-                &p.model,
-                Mat4::from_rotation_translation(l.rot, l.pos - l.rot * p.center),
-            );
+            let model = Mat4::from_rotation_translation(l.body.rot.as_quat(), l.body.pos.as_vec3());
+            for &(index, local) in &l.pieces {
+                scene.model(&s.actors[l.actor].parts[index].model, model * local);
+            }
         }
-        for &(p, t) in &sim.combat.packs {
-            if t <= 0. {
-                scene.model(
-                    &s.pack,
-                    Mat4::from_rotation_translation(
-                        Quat::from_rotation_y(sim.time * 1.2),
-                        p + Vec3::Y * 0.5,
-                    ),
-                )
+        for pack in &sim.combat.packs {
+            if pack.respawn > 0. {
+                continue;
+            }
+            let pos = pack.spec.pos + Vec3::Y * 0.5;
+            let q = Quat::from_rotation_y(pack.yaw);
+            if let Some(w) = pack.spec.kind.weapon() {
+                let color = [
+                    vec3(138., 106., 66.),
+                    vec3(68., 74., 82.),
+                    vec3(111., 84., 51.),
+                ][w];
+                let width = if w == 2 { 0.2 } else { 0.18 };
+                scene.shape(
+                    s.cube,
+                    transform(pos, q, vec3(width, 0.4, width)),
+                    (color / 255.).extend(1.),
+                    false,
+                );
+                scene.shape(
+                    s.cube,
+                    transform(pos + Vec3::Y * 0.18, q, vec3(0.25, 0.05, 0.18)),
+                    vec3(1., 0.83137, 0.47451).extend(1.),
+                    false,
+                );
+            } else {
+                scene.model(&s.pack, Mat4::from_rotation_translation(q, pos));
             }
         }
         scene.player(sim);
@@ -413,57 +502,74 @@ impl Renderer {
             let q = Quat::from_rotation_arc(Vec3::Z, c.out.normalize_or_zero());
             scene.shape(
                 s.cube,
-                transform(c.pos, q, vec3(0.26, 0.16, 0.08)),
-                vec3(0.21, 0.25, 0.16).extend(1.),
+                transform(c.pos, q, vec3(0.26, 0.16, 0.09)),
+                vec3(0.788235, 0.72549, 0.541176).extend(1.),
                 false,
             );
-            if (sim.time
-                * if sim.combat.sequence.is_some() {
-                    30.
-                } else {
-                    6.
-                })
+            if (c.phase
+                + sim.time
+                    * if sim.combat.sequence.is_some() {
+                        30.
+                    } else {
+                        6.
+                    })
             .sin()
                 > 0.
             {
                 scene.shape(
                     s.cube,
-                    transform(c.pos + q * vec3(0.07, 0.03, 0.05), q, Vec3::splat(0.035)),
-                    vec3(1., 0.05, 0.02).extend(1.),
+                    transform(
+                        c.pos + q * vec3(0.07, 0.03, 0.05),
+                        q,
+                        vec3(0.05, 0.05, 0.03),
+                    ),
+                    vec3(1., 0.1647, 0.10196).extend(1.),
                     true,
                 )
             }
         }
         for l in &sim.combat.lines {
             scene.line(
-                s.cube,
+                self.tracer,
                 l.a,
                 l.b,
                 l.thick,
                 vec3(1., 0.94, 0.4).extend(l.life / 0.45),
-            )
+            );
+            let spark = (l.life - 0.17) / 0.28;
+            if spark > 0. {
+                scene.shape(
+                    s.ball,
+                    transform(l.b, Quat::IDENTITY, Vec3::splat(0.44)),
+                    Vec3::ONE.extend(spark),
+                    true,
+                );
+            }
         }
         for p in &sim.combat.shots {
             let dir = p.vel.normalize_or_zero();
             if p.rocket {
                 scene.shape(
-                    s.cube,
+                    self.rocket,
                     transform(
                         p.pos,
                         Quat::from_rotation_arc(Vec3::Z, dir),
-                        vec3(0.12, 0.12, 0.7),
+                        vec3(0.3, 0.3, 0.6),
                     ),
-                    vec3(0.29, 0.36, 0.17).extend(1.),
+                    vec3(0.2902, 0.22745, 0.1647).extend(1.),
                     false,
-                )
+                );
             } else {
+                let lag = (1. - sim.alpha) * STEP;
+                let tip = p.pos - p.vel * lag;
+                let len = ((2.5 - p.life - lag) * p.vel.length()).clamp(0.02, 1.1);
                 scene.line(
-                    s.cube,
-                    p.pos - dir * 0.48,
-                    p.pos,
-                    0.025,
-                    vec3(1., 0.42, 0.2).extend(1.),
-                )
+                    self.tracer,
+                    tip - dir * len,
+                    tip,
+                    0.0512,
+                    vec3(1., 0.4157, 0.2078).extend(1.),
+                );
             }
         }
         let facing = Quat::from_rotation_arc(Vec3::Z, -cam.dir);
@@ -473,8 +579,13 @@ impl Renderer {
             let (i, q, scale) = match p.kind {
                 Kind::Chip => (
                     0,
-                    Quat::from_rotation_x(p.age * 4.) * Quat::from_rotation_z(p.age * 3.),
-                    (1. - t) * 3.,
+                    Quat::from_euler(
+                        volta::glam::EulerRot::XYZ,
+                        p.rotation.x,
+                        p.rotation.y,
+                        p.rotation.z,
+                    ),
+                    (p.life - p.age) / 1.2,
                 ),
                 Kind::Flame | Kind::Spark => (1, facing, 1. - t),
                 Kind::Smoke => (2, facing, (1. + t * 2.) * (1. - t)),
@@ -484,6 +595,15 @@ impl Renderer {
                     Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2),
                     1. - t,
                 ),
+                Kind::Flash => {
+                    scene.shape(
+                        s.ball,
+                        transform(p.pos, Quat::IDENTITY, Vec3::splat(p.size * (0.6 + 1.2 * t))),
+                        p.color.extend(0.7 * (1. - t)),
+                        true,
+                    );
+                    continue;
+                }
                 Kind::Light => continue,
             };
             let size = p.size * if i == 0 { scale.min(1.) } else { scale };

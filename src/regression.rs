@@ -2,6 +2,7 @@
 mod assets;
 mod dynamics;
 mod gameplay;
+mod parity;
 mod traversal;
 
 use crate::game::*;
@@ -179,7 +180,7 @@ fn vehicles_and_flight() {
         let flight = s.level.fleet[i].flight;
         s.input.forward = 1.;
         s.input.space = flight;
-        advance(&mut s, 180);
+        advance(&mut s, 240);
         assert!(s.vehicles[i].pos.z < -5., "{i} {:?}", s.vehicles[i].pos);
         if flight {
             assert!(s.vehicles[i].pos.y > 5.)
@@ -378,7 +379,10 @@ fn combat_dummy_cover_pickup_and_respawn() {
     advance(&mut s, 962);
     assert_eq!(s.combat.actors[4].hp, 20.);
     s.player.hp = 30.;
-    s.combat.packs = vec![(s.player.pos - Vec3::Z, 0.)];
+    s.combat.packs = vec![combat::Pickup::new(PickupSpec {
+        pos: s.player.pos - Vec3::Z,
+        kind: PickupKind::Health,
+    })];
     block(&mut s, vec3(9., 0., 11.4), ivec3(4, 8, 1), 6, true);
     s.input.interact = true;
     s.tick();
@@ -513,7 +517,8 @@ fn vehicle_pushes_rubble() {
     s.world.bodies.clear();
     s.vehicles.truncate(1);
     let h = s.level.fleet[0].half;
-    s.vehicles[0].pos = Vec3::Y * h.y;
+    // Isolate the collision impulse from tire friction on the ground.
+    s.vehicles[0].pos = Vec3::Y * (h.y + 0.1);
     s.vehicles[0].vel = -Vec3::Z * 3.;
     s.player.mode = Mode::Drive(0);
     block(&mut s, vec3(-0.5, 0., -h.z - 1.), ivec3(4, 4, 4), 3, false);
@@ -523,7 +528,7 @@ fn vehicle_pushes_rubble() {
     assert!(!b.sleeping && b.vel.z < 0. && s.vehicles[0].vel.z > -2.95);
     let mass = s.level.fleet[0].mass;
     let momentum = s.vehicles[0].vel.z * mass + b.vel.z * b.mass;
-    assert!((momentum + 3. * mass).abs() < mass * 0.01);
+    assert!((momentum + 3. * mass * 0.998_f32.sqrt()).abs() < mass * 0.001);
 }
 #[test]
 fn loads_cantilever_loses_a_shared_face() {

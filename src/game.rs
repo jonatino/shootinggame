@@ -53,6 +53,7 @@ pub struct Player {
     pub climb_weight: f32,
     pub phase: f32,
     pub run: bool,
+    pub speed: f32,
     pub heading: f32,
     pub hurt: f32,
     pub landing: f32,
@@ -79,7 +80,8 @@ impl Default for Player {
             climb_weight: 0.,
             phase: 0.,
             run: false,
-            heading: 0.72,
+            speed: 0.,
+            heading: 0.,
             hurt: 0.,
             landing: 0.,
         }
@@ -93,6 +95,7 @@ pub struct Camera {
     pub zoom: f32,
     pub distance: f32,
     pub shake: f32,
+    shake_phase: f32,
     pub fov: f32,
     wall_view: f32,
     focus_y: f32,
@@ -155,6 +158,7 @@ impl Sim {
                 zoom: 1.,
                 distance: 5.6,
                 shake: 0.,
+                shake_phase: 0.,
                 fov: 75.,
                 wall_view: 0.,
                 focus_y: SPAWN.y + 1.55,
@@ -181,11 +185,11 @@ impl Sim {
         self.hint_time = 1.4;
     }
     pub fn hurt(&mut self, hp: f32) {
-        if self.player.shield > 0. || hp <= 0. {
+        if self.player.shield > 0. || hp <= 0. || !hp.is_finite() {
             return;
         }
         self.player.hp -= hp;
-        self.player.hurt = 0.33;
+        self.player.hurt = 0.25;
         self.world.sounds.push("hurt");
         if self.player.hp <= 0. {
             self.player = Player {
@@ -193,6 +197,12 @@ impl Sim {
                 ..Default::default()
             };
             self.input = Controls::default();
+            let spawn = SPAWN.with_y(self.floor(SPAWN.with_y(12.)));
+            self.player.pos = self.push(spawn, RADIUS, HEIGHT, 0);
+            self.player.prev = self.player.pos;
+            self.combat.recoil = 0.;
+            self.combat.kick_pitch = 0.;
+            self.combat.kick_roll = 0.;
             self.camera.shake = 0.;
             self.message("RESPAWNED — back in the fight");
         }
@@ -239,12 +249,58 @@ impl Sim {
             .filter(|h| h.normal.y >= 0.6428)
             .map_or(0., |h| p.y - h.distance)
     }
+    // Sample relative motion at the points touched by the player. A crash
+    // nearby should not hurt someone who is clear of the moving rubble.
+    pub fn rubble_damage(&mut self) {
+        if !matches!(self.player.mode, Mode::Free) {
+            return;
+        }
+        let pos = self.player.pos;
+        let mut damage = 0.;
+        for b in &mut self.world.bodies {
+            if b.grid.fixed
+                || b.mass <= 30.
+                || b.sleeping
+                || !b.near(pos + Vec3::Y, 1.2)
+                || b.last_crush
+                    .is_some_and(|t| self.ticks.saturating_sub(t) <= 36)
+            {
+                continue;
+            }
+            for h in [0.45, 0.95, 1.4] {
+                let point = pos + Vec3::Y * h;
+                let speed = (b.vel + b.spin.cross(point - b.center())).length();
+                if speed <= 4.5 {
+                    continue;
+                }
+                let local = b.local(point);
+                let mut touching = false;
+                b.region(local, Vec3::splat(RADIUS), |i| {
+                    let d = ((b.mid(i) - local).abs() - b.grid.step * 0.5).max(Vec3::ZERO);
+                    touching |= d.length_squared() < RADIUS * RADIUS;
+                });
+                if touching {
+                    b.last_crush = Some(self.ticks);
+                    let hit = ((speed - 4.5) * b.mass.cbrt() * 1.1).min(100.).round();
+                    if hit > 3. {
+                        damage += hit;
+                    }
+                    break;
+                }
+            }
+        }
+        if damage > 0. {
+            self.hurt(damage);
+            self.camera.shake = (self.camera.shake + 0.25).min(0.6);
+        }
+    }
     pub fn tick(&mut self) {
         let dt = STEP;
         self.time += dt;
         self.ticks += 1;
         self.hint_time -= dt;
         self.player.prev = self.player.pos;
+        let mode = std::mem::discriminant(&self.player.mode);
         self.follow_footing();
         let p = &mut self.player;
         p.shield -= dt;
@@ -259,6 +315,7 @@ impl Sim {
         }
         self.weapons(dt);
         self.drive(dt);
+        self.rubble_damage();
         self.move_player(dt);
         self.actors(dt);
         self.projectiles(dt);
@@ -267,13 +324,10 @@ impl Sim {
             for (at, blast) in std::mem::take(&mut self.world.pending) {
                 self.explode(at, blast)
             }
-            for (at, mass, speed) in std::mem::take(&mut self.world.impacts) {
-                if at.distance(self.player.pos + Vec3::Y) < 1.2 && mass > 50. {
-                    self.hurt((speed * mass / 400.).min(100.))
-                }
-            }
         }
-        if self.player.pos.distance_squared(self.player.prev) > 4. {
+        if mode != std::mem::discriminant(&self.player.mode)
+            || self.player.pos.distance_squared(self.player.prev) >= 4.
+        {
             self.player.prev = self.player.pos
         }
         self.input.jump = false;
@@ -351,7 +405,8 @@ impl Sim {
         };
         let c = &mut self.camera;
         c.distance = distance.min(c.distance + (distance - c.distance) * blend(10., dt));
-        let t = self.time;
+        c.shake_phase += dt;
+        let t = c.shake_phase;
         c.pos = focus
             + dir * c.distance
             + vec3(
@@ -364,7 +419,7 @@ impl Sim {
         c.dir = (focus + shoulder - c.pos).normalize_or_zero();
         c.shake = (c.shake - 2.5 * dt).max(0.);
         let sprint = if p.run {
-            (flat(p.vel).length() / SPRINT).min(1.)
+            (p.speed / SPRINT).min(1.)
         } else {
             0.
         };
@@ -399,11 +454,14 @@ impl Sim {
                         spec.name
                     );
                 }
-                if self.nearby_pack().is_some() {
+                if let Some(i) = self.nearby_pack() {
+                    if let Some(w) = self.combat.packs[i].spec.kind.weapon() {
+                        return format!("E — equip {}", combat::NAMES[w]);
+                    }
                     return if self.player.hp >= 100. {
                         "HEALTH FULL"
                     } else {
-                        "E — Pick up health"
+                        "E — restore health"
                     }
                     .into();
                 }
@@ -465,9 +523,18 @@ impl Sim {
                 continue;
             }
             let ext = Mat3::from_quat(b.grid.rot.conjugate()).abs() * vec3(r, height * 0.5, r);
-            b.region(b.local(center), ext, |i| {
-                push_box(b.pos(i), b.grid.rot, Vec3::splat(b.grid.step * 0.5))
+            // Resolve the closest face before neighboring cells. Otherwise
+            // their internal edges deflect the capsule along a flat wall.
+            let mut surfaces = Vec::new();
+            let local = b.local(center);
+            b.region(local, ext, |i| {
+                let offset = flat(b.mid(i) - local);
+                surfaces.push((offset.length_squared(), i));
             });
+            surfaces.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+            for (_, i) in surfaces {
+                push_box(b.pos(i), b.grid.rot, Vec3::splat(b.grid.step * 0.5));
+            }
         }
         for (i, v) in self.vehicles.iter().enumerate() {
             if VEHICLE + i != skip {
@@ -550,7 +617,7 @@ impl Sim {
         if was {
             p.grace = 0.12
         }
-        if grounded && !was {
+        if grounded && !was && p.vel.y < -1.8 {
             p.landing = (-p.vel.y / 7.6).clamp(0., 1.15)
         }
         if p.jump_buffer > 0. && (grounded || p.grace > 0.) {
@@ -560,11 +627,14 @@ impl Sim {
             grounded = false;
             self.world.sounds.push("jump")
         }
-        p.run = grounded && run && flat(vel).length() > 0.08;
+        let speed = flat(pos - p.pos).length() / dt;
+        p.speed += (speed - p.speed) * (dt * 8.).min(1.);
+        p.run = grounded && run && speed > 0.08;
         p.pos = pos;
         p.vel = vel;
         p.grounded = grounded;
-        p.heading = self.camera.yaw;
+        let delta = self.camera.yaw - p.heading;
+        p.heading += delta.sin().atan2(delta.cos()) * blend(22., dt);
         if grounded && flat(vel).length() > 0.01 {
             p.phase = (p.phase + dt * (if p.run { 21.4 } else { 14.2 })) % std::f32::consts::TAU
         }

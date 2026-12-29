@@ -30,7 +30,7 @@ Click Play or press Enter. Hold the right mouse button to look around when point
 | Aim, fire, adjust camera distance | Mouse, left button, scroll wheel |
 | Pistol, rifle, shotgun, machine RPG, A-10 cannon | 1–5 |
 | Select charges, plant, detonate in order | 6, left button, F |
-| Collect health, enter or exit a vehicle | E |
+| Pick up health or a weapon, enter or exit a vehicle | E |
 | Accelerate or reverse, steer, brake | W/S, A/D, Space |
 | Fly forward or back, yaw, rise or descend | W/S, A/D, Space/Ctrl |
 | Toggle sound, pause and change settings | M, Esc |
@@ -67,11 +67,12 @@ Change placements, body transforms, actor routes, pickups and vehicle specificat
 
 The game embeds the 14 Vorbis effects in `assets/sfx`. To regenerate them with FFmpeg installed, run `cargo run --locked --example sounds -- assets/sfx`. Pass a different output directory to compare new effects before replacing the originals.
 
-The Rust animation code blends clips from the original character rig and adjusts each grounded leg to the current surface. The CPU checks verify gameplay measurements and outcomes. Exact animation frames, debris trajectories, vehicle handling and lighting may differ from the original.
+The Rust animation code blends clips from the original character rig and adjusts each grounded leg to the current surface. See the [comparison with the original game](PARITY.md) for reference measurements, differences and native performance data.
 
 ## Focused checks
 
 ```sh
+cargo test --locked --lib regression::parity
 cargo test --locked --lib regression::movement_and_fire
 cargo test --locked --lib regression::traversal
 cargo test --locked --lib regression::tower_footing

@@ -252,7 +252,6 @@ impl World {
             if a.grid.explosive.is_some() {
                 a.fuse = a.fuse.min(0.1)
             }
-            self.impacts.push((c.point, a.mass, c.closing));
             self.sounds.push("crash");
             if let Some(j) = c.b {
                 let b = &self.bodies[j];

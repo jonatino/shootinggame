@@ -15,8 +15,10 @@ pub struct Vehicle {
     pub gear: f32,
     pub turret: f32,
     pub tracks: [f32; 2],
-    yaw: f32,
-    yaw_rate: f32,
+    body: rigid::Rigid,
+    steer_angle: f64,
+    engine: f64,
+    pub suspension: [f32; 4],
     ram: f32,
 }
 impl Vehicle {
@@ -29,85 +31,138 @@ impl Vehicle {
             spool: 0.,
             rotor: 0.,
             wheels: 0.,
-            grounded: true,
+            grounded: false,
             gear: 1.,
             turret: 0.,
             tracks: [0.; 2],
-            yaw: 0.,
-            yaw_rate: 0.,
+            body: rigid::Rigid::new(spec.pos, Quat::IDENTITY, spec.half, spec.mass, true),
+            steer_angle: 0.,
+            engine: 0.,
+            suspension: [0.; 4],
             ram: 0.,
         }
     }
+    pub fn blast(&mut self, p: Vec3) {
+        self.sync();
+        self.body.blast(p);
+        self.vel = self.body.vel.as_vec3();
+    }
+    fn sync(&mut self) {
+        let b = &mut self.body;
+        if self.pos != b.pos.as_vec3() {
+            b.pos = self.pos.as_dvec3();
+        }
+        if self.vel != b.vel.as_vec3() {
+            b.vel = self.vel.as_dvec3();
+        }
+        if self.rot != b.rot.as_quat() {
+            b.rot = self.rot.as_dquat().normalize();
+        }
+    }
     fn forces(&mut self, s: &VehicleSpec, input: Controls, driving: bool, dt: f32) {
-        let fwd = Quat::from_rotation_y(self.yaw) * -Vec3::Z;
-        let side = fwd.cross(Vec3::Y);
-        let speed = self.vel.dot(fwd);
-        let throttle = input.forward;
-        let turn = -input.side;
-        self.steer += (turn * s.steering - self.steer) * blend(8., dt);
+        use volta::glam::DVec3;
         self.ram -= dt;
-        self.vel.y -= 9.81 * dt;
+        self.sync();
+        let b = &mut self.body;
+        let dt = if dt == STEP { rigid::DT } else { dt as f64 };
+        let blend = |rate: f64| 1. - (-rate * dt).exp();
+        let fwd = b.rot * -DVec3::Z;
+        let side = b.rot * DVec3::X;
+        let up = b.rot * DVec3::Y;
+        let speed = b.vel.dot(fwd);
+        let throttle = input.forward as f64;
+        let turn = -input.side as f64;
+        let steering = (s.steering as f64 * 100.).round() / 100.;
+        self.steer_angle += (turn * steering - self.steer_angle) * blend(8.);
+        self.steer = self.steer_angle as f32;
         if s.flight {
-            self.spool += (if driving { 1. } else { 0. } - self.spool)
-                * blend(if driving { 3.5 } else { 0.8 }, dt);
-            self.rotor += self.spool * 34. * dt;
+            self.engine +=
+                (f64::from(driving) - self.engine) * blend(if driving { 3.5 } else { 0.8 });
+            self.spool = self.engine as f32;
+            self.rotor += (self.engine * 34. * dt) as f32;
             if driving {
-                let target = throttle * if throttle < 0. { 8. } else { s.top_speed };
-                let dv = (target - speed).clamp(-s.acceleration * dt, s.acceleration * dt);
-                self.vel += fwd * dv * self.spool - side * self.vel.dot(side) * blend(2., dt);
-                let vertical = (input.space as i32 - input.ctrl as i32) as f32;
-                self.vel.y += self.spool
-                    * (9.81 * dt + (vertical * 7. - (self.vel.y + 9.81 * dt)) * blend(3., dt));
-                self.yaw_rate += (turn * s.steering - self.yaw_rate) * blend(5., dt);
+                let target = throttle
+                    * if throttle < 0. {
+                        8.
+                    } else {
+                        s.top_speed as f64
+                    };
+                let max = s.acceleration as f64 * dt;
+                b.vel += fwd * ((target - speed).clamp(-max, max) * self.engine);
+                b.vel -= side * (b.vel.dot(side) * blend(2.));
+                if up.y > 0.35 {
+                    let vertical = f64::from(input.space) - f64::from(input.ctrl);
+                    b.vel.y += self.engine * (9.81 * dt + (vertical * 7. - b.vel.y) * blend(3.));
+                    let flight = f64::from(!self.grounded);
+                    b.spin.x -=
+                        (up.z + throttle * 0.09 * flight) * 10. * dt + b.spin.x * (4. * dt).min(1.);
+                    b.spin.z +=
+                        (up.x + turn * 0.14 * flight) * 10. * dt - b.spin.z * (4. * dt).min(1.);
+                }
+                b.spin.y += (turn * steering - b.spin.y) * blend(5.);
             }
-            let gear = if !driving || self.pos.y - s.half.y < 4. || self.vel.y < -0.5 {
-                1.
-            } else {
-                0.
-            };
-            self.gear += (gear - self.gear) * blend(2., dt);
-        } else if self.grounded {
+            // Only the jet retracts its landing gear.
+            if s.retractable_gear {
+                let deploy = !driving || b.pos.y - b.half.y < 4. || b.vel.y < -0.5;
+                self.gear += (f32::from(deploy) - self.gear) * blend(2.) as f32;
+            }
+        } else if self.grounded && up.y > 0.35 {
             let reversing = throttle * speed < 0.;
             if !input.space
-                && (reversing || speed.abs() < if throttle < 0. { 9. } else { s.top_speed })
+                && (reversing
+                    || speed.abs()
+                        < if throttle < 0. {
+                            9.
+                        } else {
+                            s.top_speed as f64
+                        })
             {
-                self.vel += fwd * throttle * s.acceleration * dt * if reversing { 1.8 } else { 1. };
+                b.vel += fwd
+                    * (throttle * s.acceleration as f64 * if reversing { 1.8 } else { 1. } * dt);
             }
-            self.vel -= side * self.vel.dot(side) * blend(8., dt);
-            self.vel -= fwd
-                * speed
-                * blend(
-                    if input.space {
+            b.vel -= side * (b.vel.dot(side) * blend(8.));
+            b.vel -= fwd
+                * (speed
+                    * blend(if input.space {
                         7.
                     } else if driving {
                         0.08
                     } else {
                         2.
-                    },
-                    dt,
-                );
+                    }));
             let rate = if s.tracked {
-                turn * s.steering * if speed < -0.5 { -1. } else { 1. }
+                turn * steering * if speed < -0.5 { -1. } else { 1. }
             } else {
-                speed * self.steer.tan() / (s.half.z * 1.28)
+                speed * self.steer_angle.tan() / (b.half.z * 1.28)
             };
-            self.yaw_rate += (rate - self.yaw_rate) * blend(9., dt);
+            b.spin.y += (rate - b.spin.y) * blend(9.);
+            b.spin.x -= up.z * 12. * dt + b.spin.x * (5. * dt).min(1.);
+            b.spin.z += up.x * 12. * dt - b.spin.z * (5. * dt).min(1.);
         }
-        self.yaw += self.yaw_rate * dt;
-        self.wheels -= speed * dt / s.wheel;
+        self.wheels -= (speed * dt / s.wheel as f64) as f32;
         if s.tracked {
-            for (phase, side) in self.tracks.iter_mut().zip([-1., 1.]) {
-                *phase += dt * (speed + self.yaw_rate * side * s.half.x);
+            for (phase, sign) in self.tracks.iter_mut().zip([-1., 1.]) {
+                *phase += (dt * (speed + b.spin.y * sign * b.half.x)) as f32;
             }
         }
-        let tilt = if s.flight && !self.grounded {
-            self.spool
-        } else {
-            0.
-        };
-        self.rot = Quat::from_rotation_y(self.yaw)
-            * Quat::from_rotation_x(-throttle * 0.09 * tilt)
-            * Quat::from_rotation_z(turn * 0.14 * tilt);
+        b.integrate(dt);
+        self.vel = b.vel.as_vec3();
+        self.rot = b.rot.as_quat();
+    }
+    fn finish(&mut self, old: Vec3, floor: f32, dt: f32) {
+        let dt = if dt == STEP { rigid::DT } else { dt as f64 };
+        let b = &mut self.body;
+        // The swept bumper can have transferred momentum after integration.
+        if self.vel != b.vel.as_vec3() {
+            b.vel = self.vel.as_dvec3();
+            b.pos = old.as_dvec3() + b.vel * dt;
+        }
+        for _ in 0..4 {
+            b.floor(floor as f64, dt);
+        }
+        self.grounded = b.supported;
+        self.pos = b.pos.as_vec3();
+        self.vel = b.vel.as_vec3();
     }
 }
 impl Sim {
@@ -123,8 +178,10 @@ impl Sim {
                 let local = v.rot.conjugate() * (p - v.pos);
                 let h = self.level.fleet[i].half;
                 let dist = (local.abs() - h).max(Vec3::ZERO).length();
-                (dist <= 2. && v.vel.length() <= 3. && self.visible(p, v.pos, VEHICLE + i))
-                    .then_some((i, dist))
+                (dist <= 2.
+                    && v.vel.length() <= 3.
+                    && self.visible(self.player.pos + Vec3::Y, v.pos, VEHICLE + i))
+                .then_some((i, dist))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|x| x.0)
@@ -178,6 +235,7 @@ impl Sim {
             let s = &self.level.fleet[i];
             if !driving
                 && v.grounded
+                && v.body.spin.length_squared() < 0.001
                 && v.vel.length_squared() < 0.0001
                 && v.spool < 0.001
                 && v.pos.y <= s.half.y + 0.001
@@ -195,7 +253,7 @@ impl Sim {
                 dt,
             );
             if driving && s.tracked {
-                let delta = self.camera.yaw - v.yaw - v.turret;
+                let delta = self.camera.yaw - heading(v.rot * -Vec3::Z) - v.turret;
                 v.turret += delta.sin().atan2(delta.cos()).clamp(-0.65 * dt, 0.65 * dt);
             }
             let h = s.half;
@@ -278,19 +336,21 @@ impl Sim {
                         v.ram = 0.08;
                         if broken {
                             self.world.puff(voxel::Kind::Dust, front, 6, 1.);
-                            self.camera.shake = 0.12;
+                            if driving {
+                                self.camera.shake = self.camera.shake.max(0.12);
+                            }
                         }
                     }
                     if broken {
                         v.vel *= 0.86
                     } else if !mobile {
                         v.vel -= dir * speed;
-                        v.yaw_rate *= 0.4
+                        v.body.spin.y *= 0.4
                     }
                 }
             }
             let v = &mut self.vehicles[i];
-            v.pos += v.vel * dt;
+            v.pos = v.body.pos.as_vec3();
             let mut floor = 0f32;
             for x in [-0.8, 0.8] {
                 for z in [-0.72, 0.72] {
@@ -312,10 +372,24 @@ impl Sim {
                     }
                 }
             }
-            v.grounded = v.pos.y <= floor + h.y + 0.002 && v.vel.y <= 0.;
-            if v.grounded {
-                v.pos.y = floor + h.y;
-                v.vel.y = 0.;
+            v.finish(old, floor, dt);
+            if !s.flight && !s.tracked {
+                for (k, travel) in v.suspension.iter_mut().enumerate() {
+                    let offset = vec3(
+                        if k >= 2 { 0.86 } else { -0.86 } * h.x,
+                        s.wheel - h.y,
+                        if k % 2 == 0 { -0.64 } else { 0.64 } * h.z,
+                    );
+                    let point = v.pos + v.rot * offset;
+                    let height = if v.grounded {
+                        ((self.world.floor(point) + s.wheel - point.y)
+                            / (v.rot * Vec3::Y).y.max(0.4))
+                        .clamp(-0.12, 0.16)
+                    } else {
+                        -0.12
+                    };
+                    *travel += (height - *travel) * blend(16., dt);
+                }
             }
         }
     }

@@ -1,9 +1,13 @@
+struct LocalLight {
+    position_range: vec4f,
+    color_intensity: vec4f,
+}
 struct Scene {
     view: mat4x4f,
     sun: mat4x4f,
     camera: vec4f,
     options: vec4f,
-    lights: array<vec4f,4>,
+    lights: array<LocalLight,5>,
 }
 struct Object {
     model: mat4x4f,
@@ -67,36 +71,50 @@ fn shade(world:vec3f) -> f32 {
     }
     return sum*0.25;
 }
+fn glass_specular(n:vec3f,l:vec3f,v:vec3f) -> vec3f {
+    let half_dir=normalize(l+v);
+    let reflectance=vec3f(159.,180.,196.)/255.;
+    let fresnel=mix(reflectance,vec3f(1.),pow(1.-clamp(dot(v,half_dir),0.,1.),5.));
+    return fresnel * 11.5 * pow(max(0.,dot(n,half_dir)),90.);
+}
 @fragment fn fs_main(in: Output) -> @location(0) vec4f {
     let sky=vec3f(143.,184.,216.)/255.;
     var col=in.rgb;
     var alpha=obj.tint.a;
-    let n=normalize(in.normal);
+    var n=normalize(in.normal);
     let light=normalize(vec3f(40.,60.,25.));
     let eye=scene.camera.xyz-in.world;
     if obj.flags.x>0.5 {
         col*=0.86+0.26*voxel_hash(floor(in.cell+0.0005));
     }
     if obj.flags.y<0.5 {
-        let sun=vec3f(1.,0.949,0.847)*1.15*shade(in.world);
+        let glass=obj.flags.x>0.5 && alpha>0.3 && alpha<1.;
+        if glass && dot(n,eye)<0. { n=-n; }
+        let sun=vec3f(255.,242.,216.)*(1.15/255.)*shade(in.world)*max(0.,dot(n,light));
         let ambient=mix(vec3f(107.,91.,69.),vec3f(207.,232.,255.),0.5+0.5*n.y)*(0.85/255.);
-        var diffuse=ambient+sun*max(0.,dot(n,light));
-        for(var i=0; i<4; i++){
-            let l=scene.lights[i];
-            let delta=l.xyz-in.world;
-            diffuse+=vec3f(1.,0.48,0.14)*l.w*max(0.,dot(n,normalize(delta)))/(1.+dot(delta,delta));
+        var diffuse=ambient+sun;
+        var spec=vec3f(0.);
+        if glass { spec=sun*glass_specular(n,light,normalize(eye)); }
+        if obj.flags.x>=0. {
+            for(var i=0; i<5; i++){
+                let l=scene.lights[i];
+                let delta=l.position_range.xyz-in.world;
+                let d=length(delta);
+                if d>=l.position_range.w || d<0.00001 { continue; }
+                let dir=delta/d;
+                let attenuation=1.-d/l.position_range.w;
+                let direct=l.color_intensity.rgb*l.color_intensity.w*attenuation*attenuation*max(0.,dot(n,dir));
+                diffuse+=direct;
+                if glass { spec+=direct*glass_specular(n,dir,normalize(eye)); }
+            }
         }
-        col*=diffuse;
-        if alpha<1. {
-            let spec=pow(max(0.,dot(n,normalize(light+normalize(eye)))),90.);
-            col+=sun*spec*0.7;
-        }
+        col=col*diffuse+spec;
     }
     if obj.flags.z>0.5 {
         let r=length(in.cell.xy*2.);
         alpha*=1.-smoothstep(0.15,1.,r);
     }
-    col=mix(col,sky,smoothstep(90.,260.,length(eye)));
+    col=mix(col,sky,smoothstep(90.,260.,1./in.position.w));
     if scene.options.z>0.5 {
         col=mix(col,vec3f(0.86,0.06,0.04),scene.options.z*0.4*smoothstep(0.32,0.76,length(in.position.xy/scene.camera.ww-vec2f(scene.options.w,1.)*0.5)));
     }
