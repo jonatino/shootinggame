@@ -253,8 +253,8 @@ impl Sim {
                 dt,
             );
             if driving && s.tracked {
-                let delta = self.camera.yaw - heading(v.rot * -Vec3::Z) - v.turret;
-                v.turret += delta.sin().atan2(delta.cos()).clamp(-0.65 * dt, 0.65 * dt);
+                let target = self.camera.yaw - heading(v.rot * -Vec3::Z);
+                v.turret = volta::math::approach_angle(v.turret, target, 0.65 * dt);
             }
             let h = s.half;
             let old = v.pos;

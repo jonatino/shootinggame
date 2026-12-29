@@ -1,5 +1,5 @@
 use super::*;
-use volta::{Color, RenderContext, font::Font};
+use volta::{Color, Draw, font::Font};
 
 const GOLD: u32 = 0xffd479;
 const PALE: u32 = 0xe8e4da;
@@ -90,13 +90,13 @@ impl Panel {
         ((x - self.left) / self.scale, (y - self.top) / self.scale)
     }
 }
-struct Canvas<'a> {
-    rc: &'a mut dyn RenderContext,
+struct Canvas<'a, 'pass> {
+    rc: &'a mut Draw<'pass>,
     font: Font,
     o: (f32, f32),
     scale: f32,
 }
-impl Canvas<'_> {
+impl Canvas<'_, '_> {
     fn box_at(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, alpha: f32) {
         let s = self.scale;
         self.rc.rect(
@@ -107,7 +107,7 @@ impl Canvas<'_> {
     }
     fn round(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, a: f32) {
         let s = self.scale;
-        volta::Draw::new(self.rc).rounded_rect(
+        self.rc.rounded_rect(
             volta::bounds::Bounds::from_size(self.o.0 + x * s, self.o.1 + y * s, w * s, h * s),
             5. * s,
             Color::from_hex(c).with_alpha(a),
@@ -127,7 +127,7 @@ impl Canvas<'_> {
                 )
                 .color(Color::from_hex(color))
                 .scale(k)
-                .draw(self.rc);
+                .draw(self.rc.raw());
         }
     }
     fn centered(&mut self, x: f32, y: f32, text: &str, size: f32, color: u32) {
@@ -179,26 +179,26 @@ impl Hud {
             .slider(ctx.input, area, screen_x(282.)..=screen_x(410.))
         {
             let value = (position * 45.).round() * 0.05 + 0.25;
-            if prefs.sensitivity != value {
+            if prefs.get().sensitivity != value {
                 prefs.edit().sensitivity = value;
             }
             return false;
         }
         if click && (23.0..417.).contains(&x) {
             match y as i32 {
-                270..=304 => prefs.edit().invert_y = !prefs.invert_y,
-                306..=342 => prefs.edit().auto_jump = !prefs.auto_jump,
+                270..=304 => prefs.edit().invert_y = !prefs.get().invert_y,
+                306..=342 => prefs.edit().auto_jump = !prefs.get().auto_jump,
                 345..=381 => {
-                    prefs.edit().camera_motion = if prefs.camera_motion > 0.35 {
+                    prefs.edit().camera_motion = if prefs.get().camera_motion > 0.35 {
                         0.35
-                    } else if prefs.camera_motion > 0. {
+                    } else if prefs.get().camera_motion > 0. {
                         0.
                     } else {
                         1.
                     }
                 }
                 384..=423 => {
-                    prefs.edit().quality = match prefs.quality() {
+                    prefs.edit().quality = match prefs.get().quality() {
                         0 => "balanced",
                         1 => "performance",
                         _ => "high",
@@ -210,8 +210,8 @@ impl Hud {
         }
         false
     }
-    pub fn draw(&self, rc: &mut dyn RenderContext, sim: &game::Sim, prefs: &Prefs) {
-        let (w, h) = rc.screen_size();
+    pub fn draw(&self, rc: &mut Draw, sim: &game::Sim, prefs: &Prefs) {
+        let [w, h] = rc.size().to_array();
         let mut c = Canvas {
             rc,
             font: Font::shaped(16.),

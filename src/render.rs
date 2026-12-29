@@ -300,7 +300,8 @@ impl Renderer {
             }
         }
     }
-    pub fn draw(&mut self, rc: &mut dyn RenderContext, sim: &Sim) {
+    pub fn draw(&mut self, draw: &mut volta::Draw, sim: &Sim) {
+        let rc = draw.raw();
         let scale = render_scale(rc, self.quality);
         let resized = self.output.resize(rc, scale);
         let (w, h) = self.output.size();
@@ -657,7 +658,7 @@ impl Renderer {
             draws.iter().copied(),
         );
         gpu.queue.submit([encoder.finish()]);
-        volta::Draw::new(rc).with_shader(self.composite, |draw| self.output.present(draw.raw()));
+        draw.with_shader(self.composite, |draw| self.output.present(draw));
     }
 }
 struct Scene<'a, 'b> {

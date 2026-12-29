@@ -65,6 +65,7 @@ clips!(
 );
 
 struct ProxyClimb {
+    renderer: volta::RendererHandle<render::Renderer>,
     sounds: std::collections::HashMap<&'static str, volta::audio::SoundId>,
     #[cfg(not(target_arch = "wasm32"))]
     benchmark: Option<benchmark::Benchmark>,
@@ -73,7 +74,6 @@ struct ProxyClimb {
     settings: AutoSave<Prefs>,
     clock: volta::simulation::FixedStep,
     locked: bool,
-    trigger_blocked: bool,
 }
 impl ProxyClimb {
     fn advance(&mut self, ctx: &mut Context<'_>, dt: f32) {
@@ -130,7 +130,7 @@ impl Stage for ProxyClimb {
             "fire",
             [
                 Control::Mouse(volta::MouseButton::Left),
-                Control::Button(Pad::RightTrigger),
+                Control::RightTrigger.thresholds(0.5, 0.35),
             ],
         );
         a.bind("move", [Control::WASD, Control::LeftStick]);
@@ -175,7 +175,6 @@ impl Stage for ProxyClimb {
             ctx.input.actions.cancel_all();
             if self.hud.menu(ctx, &mut self.settings) {
                 self.locked = ctx.input.capture_mouse(true);
-                self.trigger_blocked = true;
                 self.hud.paused = false;
                 self.hud.played = true;
                 self.sim.player.prev = self.sim.player.pos;
@@ -214,18 +213,20 @@ impl Stage for ProxyClimb {
         }
         let fired = keys.actions.down("fire");
         let stick = keys.actions.axis2("move");
-        let tap = keys.actions.pressed("fire") && !self.trigger_blocked;
-        if !fired {
-            self.trigger_blocked = false
-        }
+        let tap = keys.actions.pressed("fire");
         let [dx, dy] = keys.mouse_look().to_array();
         let s = &mut self.sim;
-        s.motion = self.settings.camera_motion;
-        s.auto_jump = self.settings.auto_jump;
-        let sensitivity = self.settings.sensitivity * 0.0026;
+        s.motion = self.settings.get().camera_motion;
+        s.auto_jump = self.settings.get().auto_jump;
+        let sensitivity = self.settings.get().sensitivity * 0.0026;
         s.camera.yaw -= dx * sensitivity;
         s.camera.pitch = (s.camera.pitch
-            + dy * sensitivity * if self.settings.invert_y { -1. } else { 1. })
+            + dy * sensitivity
+                * if self.settings.get().invert_y {
+                    -1.
+                } else {
+                    1.
+                })
         .clamp(-0.42, 1.25);
         s.camera.zoom = (s.camera.zoom - (keys.scroll() * 0.1).clamp(-0.2, 0.2)).clamp(0.65, 1.7);
         s.input = Controls {
@@ -234,7 +235,7 @@ impl Stage for ProxyClimb {
             sprint: keys.actions.down("sprint"),
             space: keys.actions.down("jump"),
             ctrl: keys.actions.down("crouch"),
-            fire: fired && !self.trigger_blocked,
+            fire: fired,
             ..Controls::default()
         };
         // A press and release can both fit between 120 Hz ticks.
@@ -245,17 +246,17 @@ impl Stage for ProxyClimb {
     }
     fn draw(&self, rc: &mut volta::Draw) {
         rc.clear(volta::Color::from_hex(0x8fb8d8));
-        let quality = self.settings.quality();
+        let quality = self.settings.get().quality();
         #[cfg(not(target_arch = "wasm32"))]
         let quality = if self.benchmark.is_some() { 0 } else { quality };
         let create = |d: &mut volta::Draw| render::Renderer::new(d.raw(), &self.sim.level, quality);
-        rc.with_renderer(create, |renderer, draw| {
+        rc.render(&self.renderer, create, |renderer, draw| {
             if renderer.quality != quality {
                 *renderer = create(draw);
             }
-            renderer.draw(draw.raw(), &self.sim);
+            renderer.draw(draw, &self.sim);
         });
-        self.hud.draw(rc.raw(), &self.sim, &self.settings);
+        self.hud.draw(rc, &self.sim, self.settings.get());
     }
 }
 fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
@@ -307,6 +308,7 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
     let sim = Sim::new(level::Level::load()?, now);
     let hud = Hud::paused();
     Ok(ProxyClimb {
+        renderer: Default::default(),
         #[cfg(not(target_arch = "wasm32"))]
         benchmark: benchmark.then(benchmark::Benchmark::default),
         sim,
@@ -315,7 +317,6 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
         settings,
         clock,
         locked: false,
-        trigger_blocked: true,
     })
 }
 volta::game!(
