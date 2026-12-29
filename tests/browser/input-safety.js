@@ -3,6 +3,11 @@
 (() => {
   'use strict';
   let element=null,allowLock=false,requests=0,releases=0;
+  // Volta also captures touch pointer IDs on canvas pointerdown. Keep synthetic
+  // events entirely inside the guard, including when the OS has a real pointer.
+  for(const name of ["setPointerCapture","releasePointerCapture","hasPointerCapture"]){
+    Object.defineProperty(Element.prototype,name,{value:()=>false,configurable:false,writable:false});
+  }
   const nativeGetter=Object.getOwnPropertyDescriptor(Document.prototype,'pointerLockElement')?.get;
   const notify=()=>queueMicrotask(()=>document.dispatchEvent(new Event('pointerlockchange')));
   function requestPointerLock(){

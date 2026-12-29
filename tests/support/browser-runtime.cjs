@@ -34,9 +34,11 @@ function findBrowserExecutable() {
   return executable;
 }
 
+// The default page runs the packaged Rust build. Only comparisons against
+// the previous Three.js implementation should request reference mode.
 // Serial comparisons can reuse the browser from a previous run. Each run
 // still gets a fresh context, seed, static server and input guard.
-async function openGamePage({seed,voxelSourcePath,gameLoopSourcePath,scriptSourceRoot,fixedPose=false,
+async function openGamePage({reference=false,seed,voxelSourcePath,gameLoopSourcePath,scriptSourceRoot,fixedPose=false,
   browser:sharedBrowser}={}) {
   const server = await startStaticServer(projectRoot);
   let browser=sharedBrowser,context;
@@ -104,14 +106,14 @@ async function openGamePage({seed,voxelSourcePath,gameLoopSourcePath,scriptSourc
       }));
     }
     const startedAt = performance.now();
-    await page.goto(`${server.origin}/index.html`, {waitUntil: 'domcontentloaded'});
+    await page.goto(`${server.origin}/${reference?'reference.html':'index.html'}`, {waitUntil: 'domcontentloaded'});
     await page.waitForFunction(() => {
       const canvas = document.querySelector('canvas');
       return !!canvas && canvas.width > 0 && canvas.height > 0;
     }, null, {timeout: 15000});
     await page.waitForTimeout(32);
     const readyMs = performance.now() - startedAt;
-    await page.addScriptTag({path: path.join(projectRoot, 'tests', 'browser', 'direct-control.js')});
+    if(reference)await page.addScriptTag({path: path.join(projectRoot, 'tests', 'browser', 'direct-control.js')});
     return {
       browser,
       context,

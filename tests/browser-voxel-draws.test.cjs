@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 const {openGamePage}=require('./support/browser-runtime.cjs');
 
 test('batched voxel surfaces and actor pivots match individual color and shadow draws',async t=>{
-  const runtime=await openGamePage({seed:8150});
+  const runtime=await openGamePage({reference:true,seed:8150});
   try{
     const result=await runtime.page.evaluate(()=>{
       __browserGameTest.pause();
@@ -155,7 +155,7 @@ test('batched voxel surfaces and actor pivots match individual color and shadow 
 });
 
 test('consecutive tracer, spark and dust draws preserve blending across transparent objects',async t=>{
-  const rt=await openGamePage({seed:8151});
+  const rt=await openGamePage({reference:true,seed:8151});
   try{
     const data=await rt.page.evaluate(()=>{
       __browserGameTest.pause();

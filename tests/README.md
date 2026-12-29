@@ -1,5 +1,19 @@
 # Test harness
 
+## Rust and Volta
+
+Use a filtered CPU probe such as `cargo test --locked --lib regression::traversal_summit`
+or `cargo test --locked --lib regression::tower_footing` for gameplay changes.
+Repackage with `tools/package-web.sh` before running `npm run test:volta` for
+the guarded browser smoke check. The default `openGamePage()` opens the
+packaged WebAssembly game. Browser checks run serially with one worker.
+
+## Original JavaScript reference
+
+The original Node scenarios below support comparisons and asset conversion.
+The older browser tests explicitly request `openGamePage({reference:true})`
+to load `reference.html` with the original JavaScript instrumentation.
+
 The default regression loop is deterministic and CPU-only. It loads the real
 game scripts into a tiny synthetic world, replaces wall time and randomness,
 and advances fixed ticks directly. It does not create WebGL, wait for animation
@@ -7,7 +21,7 @@ frames, or walk a player across the authored map to reach a test subject.
 
 ## Commands
 
-Every suite runs its test files in parallel, one process per file, through
+The CPU suites run their test files in parallel, one process per file, through
 `support/compact-reporter.mjs`: a passing run prints one line naming the three
 slowest tests, and failures print in full.
 

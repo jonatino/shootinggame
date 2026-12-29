@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const {openGamePage} = require('./support/browser-runtime.cjs');
 
 test('the first cannon flash reuses the lit shaders from the loading frame', async () => {
-  const runtime = await openGamePage({seed: 1120});
+  const runtime = await openGamePage({reference:true,seed: 1120});
   try {
     const result = await runtime.page.evaluate(() => {
       __browserGameTest.pause();
@@ -38,7 +38,7 @@ test('the first cannon flash reuses the lit shaders from the loading frame', asy
 });
 
 test('browser loads, renders, and gates paused input behind the play screen', async t => {
-  const runtime = await openGamePage();
+  const runtime = await openGamePage({reference:true});
   try {
     const initialView = await runtime.page.evaluate(() =>
       window.__browserGameTest.state());
@@ -260,7 +260,7 @@ test('browser loads, renders, and gates paused input behind the play screen', as
 });
 
 test('pause settings persist and simulated pointer-lock loss pauses without native mouse capture',async()=>{
-  const runtime=await openGamePage();
+  const runtime=await openGamePage({reference:true});
   try{
     await runtime.page.setViewportSize({width:1280,height:720});
     await runtime.page.waitForFunction(()=>document.getElementById('load').style.display==='none');

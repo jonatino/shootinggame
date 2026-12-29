@@ -26,7 +26,7 @@ const {openGamePage,fixedReplayLoop}=require('./support/browser-runtime.cjs');
   // real-time mode exercises the production wall-clock catch-up budget too.
   if(!realtime)loopSource=fixedReplayLoop(loopSource);
   fs.writeFileSync(loopPath,loopSource);
-  const runtime=await openGamePage({seed:scenario==='tower'?804:950,voxelSourcePath:instrumentedPath,gameLoopSourcePath:loopPath});
+  const runtime=await openGamePage({reference:true,seed:scenario==='tower'?804:950,voxelSourcePath:instrumentedPath,gameLoopSourcePath:loopPath});
   try{
     const page=runtime.page;
     await page.setViewportSize({width:1280,height:720});

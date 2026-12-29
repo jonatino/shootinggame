@@ -8,9 +8,10 @@
     "test:cpu": "node --test --test-reporter=./tests/support/compact-reporter.mjs \"tests/fast/*.test.cjs\" \"tests/scenarios/*.test.cjs\"",
     "test:file": "node --test --test-reporter=./tests/support/compact-reporter.mjs",
     "test:full": "node --test --test-reporter=./tests/support/compact-reporter.mjs \"tests/full-world*.test.cjs\"",
-    "test:browser": "node --test --test-reporter=./tests/support/compact-reporter.mjs \"tests/browser*.test.cjs\"",
+    "test:volta": "node --test --test-concurrency=1 tests/browser-volta.test.cjs",
+    "test:browser": "node --test --test-concurrency=1 --test-reporter=./tests/support/compact-reporter.mjs \"tests/browser*.test.cjs\"",
     "test:stress": "node --test --test-reporter=./tests/support/compact-reporter.mjs tests/stress.test.cjs",
-    "test:all": "node --test --test-reporter=./tests/support/compact-reporter.mjs \"tests/**/*.test.cjs\"",
+    "test:all": "node --test --test-concurrency=1 --test-reporter=./tests/support/compact-reporter.mjs \"tests/**/*.test.cjs\"",
     "test:bench": "node tests/benchmark.cjs",
     "test:collapse-perf": "node tests/collapse-performance.cjs",
     "test:rapid-fire-perf": "node tests/rapid-fire-performance.cjs"

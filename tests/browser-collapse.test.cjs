@@ -8,7 +8,7 @@ const {openGamePage}=require('./support/browser-runtime.cjs');
 const {projectRoot}=require('./support/game-runtime.cjs');
 
 test('an authored cannon breach renders its opening and surviving rubble throughout the collapse',async()=>{
-  const runtime=await openGamePage();
+  const runtime=await openGamePage({reference:true});
   try{
     const page=runtime.page;
     await page.setViewportSize({width:1000,height:800});

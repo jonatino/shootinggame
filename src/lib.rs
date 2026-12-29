@@ -1,0 +1,245 @@
+use volta::glam::{IVec3, Mat3, Mat4, Quat, Vec3, Vec4, ivec3, vec3};
+mod animation;
+mod combat;
+mod game;
+mod integrity;
+mod level;
+mod meshing;
+mod physics;
+mod pointer;
+mod render;
+mod ui;
+mod vehicle;
+mod voxel;
+
+use game::{Controls, STEP, Sim};
+use ui::{Hud, Prefs};
+use volta::{AutoSave, Context, Game, Key, RenderContext, SaveSlot, Saves, Stage};
+
+struct ProxyClimb {
+    sim: Sim,
+    renderer: Option<render::Renderer>,
+    hud: Hud,
+    settings: AutoSave<Prefs>,
+    accumulator: f64,
+    locked: bool,
+    trigger_blocked: bool,
+    quality: u8,
+}
+impl ProxyClimb {
+    fn pause(&mut self) {
+        if self.locked {
+            pointer::lock(false);
+        }
+        self.locked = false;
+        self.hud.paused = true;
+        self.accumulator = 0.;
+        self.sim.input = Controls::default();
+        self.sim.player.jump_buffer = 0.;
+    }
+}
+impl Stage for ProxyClimb {
+    fn preload(&mut self, assets: &mut volta::Preload) {
+        macro_rules! clips {
+            ($($key:literal),*) => {
+                $(assets.sound($key, include_bytes!(concat!("../assets/sfx/", $key, ".ogg")));)*
+            };
+        }
+        clips!(
+            "pistol",
+            "rifle",
+            "shotgun",
+            "rpg",
+            "cannon",
+            "crash",
+            "crumble",
+            "explosion",
+            "glass",
+            "hit",
+            "hurt",
+            "jump",
+            "kill",
+            "pickup"
+        );
+    }
+    fn ready(&mut self, _: &volta::Assets) {
+        self.renderer = None;
+        self.hud.reset_gpu()
+    }
+    fn autosave(&mut self) -> Option<&mut dyn SaveSlot> {
+        Some(&mut self.settings)
+    }
+    fn active(&mut self, active: bool) {
+        if !active {
+            self.pause()
+        }
+    }
+    fn update(&mut self, ctx: &mut Context<'_>) {
+        let last = self.hud.mouse;
+        self.hud.mouse = ctx.input.mouse_position();
+        if ctx.input.frame_input().interrupted || ctx.input.key_pressed(Key::Escape) {
+            self.pause();
+            return;
+        }
+        if self.hud.paused {
+            if self.hud.menu(ctx, &mut self.settings) {
+                self.locked = pointer::lock(true);
+                pointer::delta();
+                self.trigger_blocked = true;
+                self.hud.paused = false;
+                self.hud.played = true;
+                self.sim.player.prev = self.sim.player.pos;
+            }
+            if self.settings.quality() != self.quality {
+                self.renderer = None;
+                self.quality = self.settings.quality()
+            }
+            return;
+        }
+        let locked = pointer::locked();
+        if self.locked && !locked {
+            self.pause();
+            return;
+        }
+        self.locked = locked;
+        let keys = &ctx.input;
+        if keys.key_pressed(Key::M) {
+            self.hud.sound = !self.hud.sound
+        }
+        ctx.audio.mute(!self.hud.sound);
+        let down = |k| keys.key_down(k) || keys.key_pressed(k);
+        for (i, k) in [
+            Key::Key1,
+            Key::Key2,
+            Key::Key3,
+            Key::Key4,
+            Key::Key5,
+            Key::Key6,
+        ]
+        .iter()
+        .enumerate()
+        {
+            if keys.key_pressed(*k) {
+                self.sim.combat.weapon = i
+            }
+        }
+        let frame = keys.frame_input();
+        let fired = (frame.buttons_down | frame.buttons_pressed) & 1 != 0;
+        if !fired {
+            self.trigger_blocked = false
+        }
+        if !locked && frame.buttons_pressed & 1 != 0 {
+            self.locked = pointer::lock(true)
+        }
+        let (x, y) = self.hud.mouse;
+        let (dx, dy) = if locked {
+            pointer::delta()
+        } else if frame.buttons_down & 2 != 0 {
+            (x - last.0, y - last.1)
+        } else {
+            (0., 0.)
+        };
+        let s = &mut self.sim;
+        s.motion = self.settings.camera_motion;
+        s.auto_jump = self.settings.auto_jump;
+        let sensitivity = self.settings.sensitivity * 0.0026;
+        s.camera.yaw -= dx * sensitivity;
+        s.camera.pitch = (s.camera.pitch
+            + dy * sensitivity * if self.settings.invert_y { -1. } else { 1. })
+        .clamp(-0.42, 1.25);
+        s.camera.zoom = (s.camera.zoom - (frame.wheel * 0.1).clamp(-0.2, 0.2)).clamp(0.65, 1.7);
+        s.input = Controls {
+            forward: (down(Key::W) as i32 - down(Key::S) as i32) as f32,
+            side: (down(Key::D) as i32 - down(Key::A) as i32) as f32,
+            sprint: down(Key::LeftShift) || down(Key::RightShift),
+            space: down(Key::Space),
+            ctrl: down(Key::LeftControl) || down(Key::RightControl),
+            jump: s.input.jump || keys.key_pressed(Key::Space),
+            descend: s.input.descend || keys.key_pressed(Key::C),
+            fire: fired && !self.trigger_blocked,
+            interact: s.input.interact || keys.key_pressed(Key::E),
+            detonate: s.input.detonate || keys.key_pressed(Key::F),
+        };
+        let dt = ctx.delta.clamp(0., 0.1);
+        if dt <= 0. || !dt.is_finite() {
+            return;
+        }
+
+        self.accumulator += dt as f64;
+        let start = web_time::Instant::now();
+        for _ in 0..12 {
+            if self.accumulator + 1e-10 < 1. / 120. {
+                break;
+            }
+            s.tick();
+            self.accumulator = (self.accumulator - 1. / 120.).max(0.);
+            if start.elapsed().as_secs_f32() >= 0.008 {
+                self.accumulator %= 1. / 120.;
+                break;
+            }
+        }
+        s.present(dt, (self.accumulator as f32 / STEP).min(1.));
+        for sound in s.world.sounds.drain(..).take(24) {
+            if self.hud.sound {
+                ctx.audio.play(sound).volume(1.)
+            }
+        }
+    }
+    fn draw(&mut self, rc: &mut dyn RenderContext) {
+        rc.clear(volta::Color::from_hex(0x8fb8d8));
+        let renderer = self
+            .renderer
+            .get_or_insert_with(|| render::Renderer::new(rc, &self.sim.level, self.quality));
+        renderer.draw(rc, &mut self.sim);
+        if !self.hud.paused {
+            self.hud.frame(rc.frame_time())
+        }
+        self.hud.draw(rc, &self.sim, &self.settings);
+    }
+}
+fn start(saves: &Saves, now: u64) -> Result<ProxyClimb, String> {
+    volta::shaped_text::configure_family(
+        "en",
+        "DejaVu Sans Mono",
+        [(
+            "DejaVuSansMono.ttf",
+            include_bytes!("../assets/DejaVuSansMono.ttf").to_vec(),
+            false,
+        )],
+    )?;
+    pointer::init();
+    let load = |storage: &volta::Storage| {
+        let mut prefs = storage.load::<Prefs>().ok().flatten().unwrap_or_default();
+        prefs.normalize();
+        Ok(Some(prefs))
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let settings = saves.open_with("settings", Prefs::default, load)?;
+    #[cfg(target_arch = "wasm32")]
+    let settings = {
+        let _ = saves;
+        volta::Storage::browser("proxy-climb.settings.v1").open_with(Prefs::default, load)?
+    };
+    let sim = Sim::new(level::Level::load()?, now);
+    let hud = Hud::paused();
+    Ok(ProxyClimb {
+        sim,
+        renderer: None,
+        hud,
+        quality: settings.quality(),
+        settings,
+        accumulator: 0.,
+        locked: false,
+        trigger_blocked: true,
+    })
+}
+volta::game!(
+    Game::new("PROXY CLIMB — RPG DESTRUCTION")
+        .window_size(1280, 800)
+        .min_size(460, 270)
+        .fps_limit(144),
+    start
+);
+
+#[cfg(test)]
+mod regression;

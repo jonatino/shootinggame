@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PROXY CLIMB — RPG DESTRUCTION</title>
+<style>
+html,body{height:100%;margin:0;overflow:hidden;background:#0c0e10;color:#cfe8ff;font:14px ui-monospace,monospace}
+canvas{width:100vw!important;height:100dvh!important;display:block;touch-action:none}
+#load{position:absolute;inset:0;display:grid;place-content:center;text-align:center;letter-spacing:1px;pointer-events:none}
+#load b{color:white;font-size:22px;margin-bottom:14px}
+body:has(canvas) #load{display:none}
+</style>
+<body>
+<div id="load"><b>PROXY CLIMB — RPG DESTRUCTION</b><span>fracturing geometry…</span></div>
+<script type="module">
+try {
+  const {default: start} = await import("./pkg/game.js");
+  await start();
+} catch (error) {
+  const load = document.getElementById("load");
+  load.style.display = "grid";
+  load.textContent = "Could not start Proxy Climb. " + error.message;
+  console.error(error);
+}
+</script>
+</body></html>

@@ -6,7 +6,7 @@ const fs=require('node:fs');
 const {openGamePage}=require('./support/browser-runtime.cjs');
 
 test('vehicle fleet renders and E enters and exits through guarded browser input',async()=>{
-  const runtime=await openGamePage({seed:1706});
+  const runtime=await openGamePage({reference:true,seed:1706});
   try{
     await runtime.page.setViewportSize({width:1280,height:720});
     const result=await runtime.page.evaluate(()=>{

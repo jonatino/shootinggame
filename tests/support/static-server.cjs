@@ -5,6 +5,7 @@ const http = require('node:http');
 const path = require('node:path');
 
 const contentTypes = new Map([
+  ['.wasm', 'application/wasm'],
   ['.html', 'text/html; charset=utf-8'],
   ['.js', 'text/javascript; charset=utf-8'],
   ['.cjs', 'text/javascript; charset=utf-8'],

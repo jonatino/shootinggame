@@ -22,7 +22,7 @@ const {openGamePage,fixedReplayLoop}=require('./support/browser-runtime.cjs');
     gameLoopSourcePath=path.resolve(`test-results/rapid-${label}-loop.js`);
     fs.writeFileSync(gameLoopSourcePath,fixedReplayLoop(loop));
   }
-  const runtime=await openGamePage({seed:1120,scriptSourceRoot,gameLoopSourcePath,fixedPose:fixed});
+  const runtime=await openGamePage({reference:true,seed:1120,scriptSourceRoot,gameLoopSourcePath,fixedPose:fixed});
   try{
     const {page}=runtime;
     await page.setViewportSize({width:1600,height:1000});
