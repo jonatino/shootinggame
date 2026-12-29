@@ -20,7 +20,7 @@ mod voxel;
 
 use game::{Controls, Sim};
 use ui::{Hud, Prefs};
-use volta::{AutoSave, Context, Game, Key, RenderContext, SavePass, Setup, Stage};
+use volta::{AutoSave, Context, Game, Key, SavePass, Setup, Stage};
 
 macro_rules! clips {
     ($($key:literal),* $(,)?) => {
@@ -70,13 +70,11 @@ struct ProxyClimb {
     #[cfg(not(target_arch = "wasm32"))]
     benchmark: Option<benchmark::Benchmark>,
     sim: Sim,
-    renderer: Option<render::Renderer>,
     hud: Hud,
     settings: AutoSave<Prefs>,
     clock: volta::simulation::FixedStep,
     locked: bool,
     trigger_blocked: bool,
-    quality: u8,
 }
 impl ProxyClimb {
     fn advance(&mut self, ctx: &mut Context<'_>, dt: f32) {
@@ -130,14 +128,9 @@ impl Stage for ProxyClimb {
             a.bind(name, Control::Key(key));
             a.bind(name, Control::Button(button));
         }
-        a.bind("fire", Control::Mouse(0));
+        a.bind("fire", Control::Mouse(volta::MouseButton::Left));
         a.bind("fire", Control::Button(Pad::RightTrigger));
         a.bind("move", Control::Stick { right: false });
-    }
-    fn graphics(&mut self, _: &volta::Assets) -> Result<(), String> {
-        self.renderer = None;
-        self.hud.reset_gpu();
-        Ok(())
     }
     fn saves(&mut self, pass: &mut SavePass) {
         pass.track(&mut self.settings)
@@ -148,6 +141,9 @@ impl Stage for ProxyClimb {
         }
     }
     fn update(&mut self, ctx: &mut Context<'_>) {
+        if !self.hud.paused {
+            self.hud.frame(ctx.delta);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(bench) = &mut self.benchmark {
             self.hud.paused = false;
@@ -169,10 +165,6 @@ impl Stage for ProxyClimb {
                 self.hud.paused = false;
                 self.hud.played = true;
                 self.sim.player.prev = self.sim.player.pos;
-            }
-            if self.settings.quality() != self.quality {
-                self.renderer = None;
-                self.quality = self.settings.quality()
             }
             return;
         }
@@ -204,14 +196,13 @@ impl Stage for ProxyClimb {
                 self.sim.combat.weapon = i
             }
         }
-        let frame = keys.frame_input();
         let fired = keys.actions.down("fire");
         let stick = keys.actions.axis2("move");
         let tap = keys.actions.pressed("fire") && !self.trigger_blocked;
         if !fired {
             self.trigger_blocked = false
         }
-        if !locked && frame.buttons_pressed & 1 != 0 {
+        if !locked && keys.mouse_pressed(volta::MouseButton::Left) {
             self.locked = pointer::lock(true)
         }
         let [dx, dy] = keys.mouse_look().to_array();
@@ -239,15 +230,17 @@ impl Stage for ProxyClimb {
         }
         self.advance(ctx, ctx.delta);
     }
-    fn draw(&mut self, rc: &mut dyn RenderContext) {
+    fn draw(&self, rc: &mut volta::Draw) {
         rc.clear(volta::Color::from_hex(0x8fb8d8));
-        let renderer = self
-            .renderer
-            .get_or_insert_with(|| render::Renderer::new(rc, &self.sim.level, self.quality));
-        renderer.draw(rc, &mut self.sim);
-        if !self.hud.paused {
-            self.hud.frame(rc.frame_time())
-        }
+        let quality = self.settings.quality();
+        #[cfg(not(target_arch = "wasm32"))]
+        let quality = if self.benchmark.is_some() { 0 } else { quality };
+        rc.with_renderer(|renderer: &mut Option<render::Renderer>, rc| {
+            if renderer.as_ref().is_none_or(|r| r.quality != quality) {
+                *renderer = Some(render::Renderer::new(rc, &self.sim.level, quality));
+            }
+            renderer.as_mut().unwrap().draw(rc, &self.sim);
+        });
         self.hud.draw(rc, &self.sim, &self.settings);
     }
 }
@@ -274,7 +267,7 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
     )?;
     pointer::init();
     let load = |storage: &volta::Storage| {
-        let mut prefs = storage.load::<Prefs>().ok().flatten().unwrap_or_default();
+        let mut prefs = storage.load::<Prefs>()?.unwrap_or_default();
         prefs.normalize();
         Ok(Some(prefs))
     };
@@ -285,7 +278,14 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
     ) {
         eprintln!("Cannot import old settings: {error}");
     }
-    let settings = setup.saves.open_with("settings", Prefs::default, load)?;
+    let settings = setup
+        .saves
+        .open_with("settings", Prefs::default, load)
+        .unwrap_or_else(|error| {
+            eprintln!("Cannot open settings {error}");
+            AutoSave::offline(Prefs::default(), error)
+        })
+        .debounce(0.2);
     #[cfg(not(target_arch = "wasm32"))]
     let benchmark =
         std::env::args().any(|arg| matches!(arg.as_str(), "--benchmark" | "--benchmark-60"));
@@ -298,12 +298,7 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
         benchmark: benchmark.then(benchmark::Benchmark::default),
         sim,
         sounds,
-        renderer: None,
         hud,
-        #[cfg(not(target_arch = "wasm32"))]
-        quality: if benchmark { 0 } else { settings.quality() },
-        #[cfg(target_arch = "wasm32")]
-        quality: settings.quality(),
         settings,
         clock,
         locked: false,

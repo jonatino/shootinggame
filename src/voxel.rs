@@ -94,7 +94,7 @@ pub struct Body {
     pub damage: Vec<u8>,
     pub tint: Vec<u8>,
     pub revision: u64,
-    pub dirty: FxHashSet<IVec3>,
+    pub chunk_revisions: FxHashMap<IVec3, u64>,
     pub points: Vec<Vec3>,
     pub boxes: Vec<Collider>,
     box_slots: Vec<usize>,
@@ -133,7 +133,7 @@ impl Body {
             damage: vec![0; n],
             tint: vec![0; n],
             revision: 1,
-            dirty: Default::default(),
+            chunk_revisions: Default::default(),
             points: Vec::new(),
             boxes: Vec::new(),
             box_slots: Vec::new(),
@@ -262,10 +262,10 @@ impl Body {
     pub fn mark(&mut self, i: usize) {
         self.revision += 1;
         let c = self.cell(i);
-        self.dirty.insert(c / 16);
+        self.chunk_revisions.insert(c / 16, self.revision);
         for d in DIRS {
             if self.index(c + d).is_some() {
-                self.dirty.insert((c + d) / 16);
+                self.chunk_revisions.insert((c + d) / 16, self.revision);
             }
         }
     }

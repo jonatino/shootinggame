@@ -1,5 +1,5 @@
 use super::*;
-use volta::{Color, RenderContext, font::Font, texture::TextureRegion};
+use volta::{Color, RenderContext, font::Font};
 
 const GOLD: u32 = 0xffd479;
 const PALE: u32 = 0xe8e4da;
@@ -69,7 +69,6 @@ pub struct Hud {
     pub sound: bool,
     pub mouse: (f32, f32),
     pub dragging: bool,
-    pixel: Option<TextureRegion>,
     samples: std::collections::VecDeque<f32>,
     fps: f32,
     window: f32,
@@ -96,7 +95,6 @@ impl Panel {
 }
 struct Canvas<'a> {
     rc: &'a mut dyn RenderContext,
-    pixel: &'a TextureRegion,
     font: Font,
     o: (f32, f32),
     scale: f32,
@@ -104,22 +102,19 @@ struct Canvas<'a> {
 impl Canvas<'_> {
     fn box_at(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, alpha: f32) {
         let s = self.scale;
-        self.pixel.draw_wh(
-            self.o.0 + x * s,
-            self.o.1 + y * s,
-            w * s,
-            h * s,
+        self.rc.rect(
+            (self.o.0 + x * s, self.o.1 + y * s).into(),
+            (w * s, h * s).into(),
             Color::from_hex(c).with_alpha(alpha),
-            self.rc,
         );
     }
     fn round(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, a: f32) {
-        self.box_at(x, y + 5., w, h - 10., c, a);
-        for (i, inset) in [4., 2., 1., 1., 0.].into_iter().enumerate() {
-            for yy in [y + i as f32, y + h - 1. - i as f32] {
-                self.box_at(x + inset, yy, w - 2. * inset, 1., c, a)
-            }
-        }
+        let s = self.scale;
+        self.rc.rounded_rect(
+            volta::bounds::Bounds::from_size(self.o.0 + x * s, self.o.1 + y * s, w * s, h * s),
+            5. * s,
+            Color::from_hex(c).with_alpha(a),
+        );
     }
     fn label(&mut self, x: f32, y: f32, text: &str, size: f32, color: u32) {
         let s = self.scale;
@@ -147,8 +142,8 @@ impl Canvas<'_> {
         self.label(x - w * 0.5, y, text, size, color)
     }
     fn line(&mut self, a: (f32, f32), b: (f32, f32), width: f32, color: u32) {
-        self.pixel
-            .draw_line(a.0, a.1, b.0, b.1, width, Color::from_hex(color), self.rc)
+        self.rc
+            .line(a.into(), b.into(), width, Color::from_hex(color))
     }
 }
 impl Hud {
@@ -157,9 +152,6 @@ impl Hud {
             paused: true,
             ..Default::default()
         }
-    }
-    pub fn reset_gpu(&mut self) {
-        self.pixel = None
     }
     pub fn frame(&mut self, dt: f32) {
         self.samples.push_back(dt * 1000.);
@@ -176,7 +168,7 @@ impl Hud {
     }
     pub fn menu(&mut self, ctx: &volta::Context<'_>, prefs: &mut volta::AutoSave<Prefs>) -> bool {
         let (x, y) = Panel::new(ctx.size, self.expanded).local(self.mouse);
-        let click = ctx.input.frame_input().buttons_pressed & 1 != 0;
+        let click = ctx.input.mouse_pressed(volta::MouseButton::Left);
         if ctx.input.key_pressed(volta::Key::Enter)
             || click && (28.0..412.).contains(&x) && (133.0..177.).contains(&y)
         {
@@ -213,23 +205,20 @@ impl Hud {
                 }
                 _ => return false,
             }
-            prefs.save_now();
         }
         if self.dragging {
-            prefs.sensitivity = (((x - 282.) / 128.).clamp(0., 1.) * 45.).round() * 0.05 + 0.25;
-            prefs.save_now();
-            self.dragging = ctx.input.frame_input().buttons_down & 1 != 0;
+            let value = (((x - 282.) / 128.).clamp(0., 1.) * 45.).round() * 0.05 + 0.25;
+            if prefs.sensitivity != value {
+                prefs.sensitivity = value;
+            }
+            self.dragging = ctx.input.mouse_down(volta::MouseButton::Left);
         }
         false
     }
-    pub fn draw(&mut self, rc: &mut dyn RenderContext, sim: &game::Sim, prefs: &Prefs) {
+    pub fn draw(&self, rc: &mut dyn RenderContext, sim: &game::Sim, prefs: &Prefs) {
         let (w, h) = rc.screen_size();
-        let pixel = self.pixel.get_or_insert_with(|| {
-            TextureRegion::from_handle(rc.create_texture_from_rgba8(1, 1, &[255; 4]))
-        });
         let mut c = Canvas {
             rc,
-            pixel,
             font: Font::shaped(16.),
             o: (0., 0.),
             scale: (w / 800.).min(h / 580.).clamp(0.45, 1.),

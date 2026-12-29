@@ -59,14 +59,15 @@ fn update_track(track: &Track, phase: [f32; 2], data: &mut [[f32; 19]]) {
     }
 }
 struct Surface {
+    revision: u64,
     chunks: FxHashMap<IVec3, [Option<GeometryBuffers>; 2]>,
 }
 pub struct Renderer {
     output: RenderTarget,
-    composite: usize,
+    composite: volta::Shader,
     depth: w::TextureView,
 
-    quality: u8,
+    pub(super) quality: u8,
     pass: mesh::MeshPass,
     material: w::BindGroup,
     shapes: Vec<GeometryBuffers>,
@@ -76,6 +77,7 @@ pub struct Renderer {
     instances: FxHashMap<usize, w::Buffer>,
     surfaces: FxHashMap<usize, Surface>,
     effects: Vec<w::Buffer>,
+    track_data: Vec<[f32; 19]>,
     belt_phase: FxHashMap<usize, [f32; 2]>,
 }
 // Two matrices, camera, options, one muzzle and four local lights.
@@ -170,7 +172,7 @@ fn render_scale(rc: &dyn RenderContext, quality: u8) -> f32 {
 }
 impl Renderer {
     pub fn new(rc: &mut dyn RenderContext, level: &Level, quality: u8) -> Self {
-        let composite = rc.load_shader_with_uniforms(include_str!("composite.wgsl"), &[]);
+        let composite = rc.shader_named("src/composite.wgsl", include_str!("composite.wgsl"), &[]);
         let mut output = RenderTarget::default();
         let scale = render_scale(rc, quality);
         output.resize(rc, scale);
@@ -257,27 +259,37 @@ impl Renderer {
             instances,
             surfaces: Default::default(),
             effects,
+            track_data: vec![],
             belt_phase: Default::default(),
         }
     }
-    fn sync(&mut self, sim: &mut Sim) {
+    fn sync(&mut self, sim: &Sim) {
         self.surfaces.retain(|id, _| sim.world.find(*id).is_some());
-        for b in &mut sim.world.bodies {
+        for b in &sim.world.bodies {
+            let mut changed = Vec::new();
             let entry = self.surfaces.entry(b.grid.id).or_insert_with(|| {
                 let n = (b.grid.size + 15) / 16;
                 for x in 0..n.x {
                     for y in 0..n.y {
                         for z in 0..n.z {
-                            b.dirty.insert(ivec3(x, y, z));
+                            changed.push(ivec3(x, y, z));
                         }
                     }
                 }
                 Surface {
                     chunks: Default::default(),
+                    revision: b.revision,
                 }
             });
-            let dirty = std::mem::take(&mut b.dirty);
-            for key in dirty {
+            if entry.revision != b.revision {
+                for (&key, &revision) in &b.chunk_revisions {
+                    if revision > entry.revision {
+                        changed.push(key);
+                    }
+                }
+                entry.revision = b.revision;
+            }
+            for key in changed {
                 let pair = meshing::chunk(b, &sim.world.palette, key)
                     .map(|m| (!m.indices.is_empty()).then(|| upload(&self.pass.device, &m)));
                 if pair.iter().all(Option::is_none) {
@@ -288,7 +300,7 @@ impl Renderer {
             }
         }
     }
-    pub fn draw(&mut self, rc: &mut dyn RenderContext, sim: &mut Sim) {
+    pub fn draw(&mut self, rc: &mut dyn RenderContext, sim: &Sim) {
         let scale = render_scale(rc, self.quality);
         let resized = self.output.resize(rc, scale);
         let (w, h) = self.output.size();
@@ -297,20 +309,21 @@ impl Renderer {
         }
         self.sync(sim);
         let gpu = self.output.gpu(rc).unwrap();
-        for (v, spec) in sim.vehicles.iter().zip(&mut sim.level.fleet) {
+        for (v, spec) in sim.vehicles.iter().zip(&sim.level.fleet) {
             let Some(track) = &spec.track else { continue };
-            let Some(node) = spec.model.iter_mut().find(|n| n.joint == "track") else {
+            let Some(node) = spec.model.iter().find(|n| n.joint == "track") else {
                 continue;
             };
             let key = node_key(node);
             if self.belt_phase.get(&key) == Some(&v.tracks) {
                 continue;
             }
-            update_track(track, v.tracks, &mut node.instances);
+            self.track_data.clone_from(&node.instances);
+            update_track(track, v.tracks, &mut self.track_data);
             gpu.queue.write_buffer(
                 &self.instances[&key],
                 0,
-                bytemuck::cast_slice(&node.instances),
+                bytemuck::cast_slice(&self.track_data),
             );
             self.belt_phase.insert(key, v.tracks);
         }

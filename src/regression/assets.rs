@@ -86,7 +86,8 @@ fn chunk_mesh_keeps_glass_separate_and_rebuilds_both_sides_of_a_cut() {
     assert_eq!(mesh(b, IVec3::ZERO), [5, 0]);
     assert_eq!(mesh(b, IVec3::X), [5, 0]);
     b.remove(15);
-    assert!(b.dirty.contains(&IVec3::ZERO) && b.dirty.contains(&IVec3::X));
+    assert_eq!(b.chunk_revisions[&IVec3::ZERO], b.revision);
+    assert_eq!(b.chunk_revisions[&IVec3::X], b.revision);
     assert_eq!(mesh(b, IVec3::ZERO), [6, 0]);
     assert_eq!(mesh(b, IVec3::X), [6, 0]);
     let glass = pal.iter().position(|entry| entry[0] == 1).unwrap() as u8;
