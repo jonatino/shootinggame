@@ -22,7 +22,51 @@ use game::{Controls, Sim};
 use ui::{Hud, Prefs};
 use volta::{AutoSave, Context, Game, Key, RenderContext, SaveSlot, Saves, Stage};
 
+macro_rules! clips {
+    ($($key:literal),* $(,)?) => {
+        const CLIPS: &[(&str, &[u8])] = &[
+            $(($key, include_bytes!(concat!("../assets/sfx/", $key, ".ogg"))),)*
+        ];
+    };
+}
+clips!(
+    "pistol",
+    "rifle",
+    "shotgun",
+    "rpg",
+    "cannon",
+    "crash",
+    "crash-10",
+    "crash-20",
+    "crash-30",
+    "crash-40",
+    "crash-50",
+    "crash-60",
+    "crash-70",
+    "crash-80",
+    "crash-90",
+    "crumble",
+    "crumble-30",
+    "crumble-40",
+    "crumble-50",
+    "crumble-60",
+    "crumble-70",
+    "crumble-80",
+    "crumble-90",
+    "explosion",
+    "glass",
+    "glass-25",
+    "glass-50",
+    "glass-75",
+    "hit",
+    "hurt",
+    "jump",
+    "kill",
+    "pickup"
+);
+
 struct ProxyClimb {
+    sounds: std::collections::HashMap<&'static str, volta::audio::SoundId>,
     #[cfg(not(target_arch = "wasm32"))]
     benchmark: Option<benchmark::Benchmark>,
     sim: Sim,
@@ -50,18 +94,16 @@ impl ProxyClimb {
         s.present(dt, step.alpha);
         for (sound, level) in s.world.sounds.drain(..) {
             if self.hud.sound {
-                match ctx.audio.sound(sound) {
-                    Ok(id) => ctx
-                        .audio
-                        .play(id)
-                        .priority(match sound {
-                            "kill" | "hurt" => 20,
-                            "explosion" | "cannon" => 10,
-                            _ => 0,
-                        })
-                        .volume(level),
-                    Err(error) => eprintln!("{error}"),
-                }
+                let Some(&id) = self.sounds.get(sound) else {
+                    eprintln!("Unknown effect {sound}");
+                    continue;
+                };
+                let priority = match sound {
+                    "kill" | "hurt" => 20,
+                    "explosion" | "cannon" => 10,
+                    _ => 0,
+                };
+                ctx.audio.play(id).priority(priority).volume(level);
             }
         }
     }
@@ -91,48 +133,14 @@ impl Stage for ProxyClimb {
         a.bind("move", Control::Stick { right: false });
     }
     fn preload(&mut self, assets: &mut volta::Preload) {
-        macro_rules! clips {
-            ($($key:literal),*) => {
-                $(assets.sound($key, include_bytes!(concat!("../assets/sfx/", $key, ".ogg")));)*
-            };
+        for &(name, bytes) in CLIPS {
+            assets.sound(name, bytes);
         }
-        clips!(
-            "pistol",
-            "rifle",
-            "shotgun",
-            "rpg",
-            "cannon",
-            "crash",
-            "crash-10",
-            "crash-20",
-            "crash-30",
-            "crash-40",
-            "crash-50",
-            "crash-60",
-            "crash-70",
-            "crash-80",
-            "crash-90",
-            "crumble",
-            "crumble-30",
-            "crumble-40",
-            "crumble-50",
-            "crumble-60",
-            "crumble-70",
-            "crumble-80",
-            "crumble-90",
-            "explosion",
-            "glass",
-            "glass-25",
-            "glass-50",
-            "glass-75",
-            "hit",
-            "hurt",
-            "jump",
-            "kill",
-            "pickup"
-        );
     }
-    fn ready(&mut self, _: &volta::Assets) -> Result<(), String> {
+    fn ready(&mut self, assets: &volta::Assets) -> Result<(), String> {
+        for &(name, _) in CLIPS {
+            self.sounds.insert(name, assets.sound(name)?);
+        }
         self.renderer = None;
         self.hud.reset_gpu();
         Ok(())
@@ -295,6 +303,7 @@ fn start(saves: &Saves, now: u64) -> Result<ProxyClimb, String> {
         #[cfg(not(target_arch = "wasm32"))]
         benchmark: benchmark.then(benchmark::Benchmark::default),
         sim,
+        sounds: Default::default(),
         renderer: None,
         hud,
         #[cfg(not(target_arch = "wasm32"))]
