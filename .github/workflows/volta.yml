@@ -1,0 +1,45 @@
+name: Volta dependency check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/volta.yml
+
+permissions:
+  contents: read
+
+jobs:
+  fetch:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create read-only Volta installation token
+        id: volta
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.VOLTA_APP_CLIENT_ID }}
+          private-key: ${{ secrets.VOLTA_APP_PRIVATE_KEY }}
+          owner: VoltaSoftware
+          repositories: volta-engine
+          permission-contents: read
+      - name: Fetch locked dependencies
+        shell: bash
+        env:
+          VOLTA_TOKEN: ${{ steps.volta.outputs.token }}
+        run: |
+          export CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_TERMINAL_PROMPT=0
+          # Supply the installation token only to Git reads of the engine, never to a global helper.
+          export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=
+          export GIT_CONFIG_KEY_1=credential.https://github.com/VoltaSoftware/volta-engine.helper
+          export GIT_CONFIG_KEY_2=credential.https://github.com/VoltaSoftware/volta-engine.git.helper
+          export GIT_CONFIG_VALUE_1='!f() { if [ "$1" = get ]; then echo username=x-access-token; echo "password=$VOLTA_TOKEN"; fi; }; f'
+          export GIT_CONFIG_VALUE_2="$GIT_CONFIG_VALUE_1"
+          cargo fetch --locked --target wasm32-unknown-unknown
