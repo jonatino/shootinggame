@@ -643,7 +643,7 @@ impl Renderer {
             gpu.surface.view(),
             &self.depth,
             &frame,
-            &draws,
+            draws.iter().copied(),
         );
         gpu.queue.submit([encoder.finish()]);
         rc.set_shader(Some(self.composite));
@@ -689,6 +689,7 @@ impl<'a> Scene<'a, '_> {
             object,
             material: self.material,
             transparent: tint.w < 1.,
+            shadow_only: false,
             casts_shadow: self.shadows && flags[1] == 0. && tint.w >= 1.,
         });
     }

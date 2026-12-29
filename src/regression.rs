@@ -97,6 +97,10 @@ fn import_city_and_spawn() {
 }
 #[test]
 fn movement_and_fire_match_reference() {
+    volta::simulation::measure(movement_and_fire_match_reference_scenario);
+}
+
+fn movement_and_fire_match_reference_scenario() {
     let mut s = empty(610);
     s.input.forward = 1.;
     s.input.fire = true;
