@@ -13,7 +13,8 @@ Choose the filter that covers the change.
 cargo test --locked --lib regression::assets::
 cargo test --locked --lib regression::gameplay::
 cargo test --locked --lib regression::dynamics::
-cargo test --locked --lib regression::traversal_summit
+cargo test --locked --lib regression::traversal
+cargo test --locked --lib climb_a_breached_house
 cargo test --locked --lib regression::tower_footing
 cargo test --locked --lib regression::vehicles_and_flight
 ```
@@ -23,6 +24,13 @@ Asset tests cover mesh indices, animation bones, boot contact on slopes and brok
 independent edits of shared props and the boundary between opaque and transparent chunks. Gameplay tests
 cover input timing, movement, projectiles, charges and cover. Dynamics tests
 check gravity, rotation, fracture and mass properties.
+
+The traversal cases in `src/regression/traversal.rs` check immediate control
+changes, corner turns, jump reach, moving debris and the loss of a grip or
+landing. The breached-house case positions a shooter on the third floor of
+the brick house, cuts openings with the cannon's voxel tool and advances
+the player from street level with forward sprint and two jumps. The shooter
+placement is local to this scenario.
 
 ## Rendering and browser input
 

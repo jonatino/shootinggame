@@ -2,6 +2,7 @@
 mod assets;
 mod dynamics;
 mod gameplay;
+mod traversal;
 
 use crate::game::*;
 use crate::level::*;
@@ -13,7 +14,6 @@ fn city(seed: u64) -> Sim {
 fn empty(seed: u64) -> Sim {
     let mut s = city(seed);
     s.world.bodies.clear();
-    s.level.holds.clear();
     s.vehicles.clear();
     s.combat.actors.clear();
     s.combat.packs.clear();
@@ -75,16 +75,6 @@ fn import_city_and_spawn() {
         23275
     );
     assert_eq!(s.world.bodies.len(), 156);
-    assert_eq!(s.level.holds.len(), 3107);
-    assert_eq!(
-        s.level
-            .holds
-            .iter()
-            .map(|h| h.up.len() + h.down.len() + h.side.len())
-            .sum::<usize>()
-            / 2,
-        18705
-    );
     assert_eq!(
         (
             s.vehicles.len(),
@@ -144,7 +134,7 @@ fn collision_and_vault() {
     block(&mut s, vec3(-2., 0., -1.25), ivec3(16, 4, 2), 3, true);
     s.input.jump = true;
     advance(&mut s, 1);
-    assert!(matches!(s.player.mode, Mode::Vault { .. }));
+    assert!(matches!(s.player.mode, Mode::Vault(_)));
     advance(&mut s, 85);
     assert!(s.player.grounded && s.player.pos.z < -1.5);
 }
@@ -181,7 +171,6 @@ fn vehicles_and_flight() {
     let mut s = city(75);
     s.world.bodies.clear();
     s.combat.actors.clear();
-    s.level.holds.clear();
     for i in 0..8 {
         s.vehicles[i].pos = vec3(i as f32 * 16., s.level.fleet[i].half.y, 0.);
         s.player.pos = s.vehicles[i].pos.with_y(0.) + Vec3::X * (s.level.fleet[i].half.x + 0.8);
@@ -338,25 +327,18 @@ fn traversal_reaches_higher_hold_and_drops() {
     s.input.forward = 1.;
     s.tick();
     assert!(
-        matches!(s.player.mode, Mode::Transfer { .. }),
+        matches!(s.player.mode, Mode::Climb(_)),
         "{:?}",
         s.player.mode
     );
     s.input = Controls::default();
     advance(&mut s, 60);
-    let Mode::Hang(i) = s.player.mode else {
-        panic!("{:?}", s.player.mode)
-    };
-    let y = s.level.holds[i].point.y;
+    assert!(matches!(s.player.mode, Mode::Climb(_)));
+    let y = s.player.pos.y;
     s.input.sprint = true;
     s.input.forward = 1.;
     s.tick();
-    s.input = Controls::default();
-    advance(&mut s, 120);
-    let Mode::Hang(j) = s.player.mode else {
-        panic!("{:?}", s.player.mode)
-    };
-    assert!(s.level.holds[j].point.y > y);
+    assert!(s.player.pos.y > y);
     s.input.forward = -1.;
     for _ in 0..300 {
         s.tick();
@@ -463,12 +445,14 @@ fn traversal_summit() {
     s.input.forward = 1.;
     s.input.sprint = true;
     s.tick();
-    assert!(matches!(s.player.mode, Mode::Transfer { .. }));
+    assert!(matches!(s.player.mode, Mode::Climb(_)));
     let mut max_y = 0f32;
-    for _ in 1..1200 {
+    // The broken courses include a small intermediate landing. Hold one
+    // input from the street all the way up and require the summit in 4s.
+    for _ in 1..480 {
         s.tick();
         max_y = max_y.max(s.player.pos.y);
-        if s.player.mode == Mode::Free {
+        if s.player.mode == Mode::Free && s.player.pos.y > 15. {
             break;
         }
     }

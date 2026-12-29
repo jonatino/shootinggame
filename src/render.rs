@@ -602,6 +602,21 @@ impl<'a> Scene<'a, '_> {
             self.node(n, axis * n.matrix)
         }
     }
+    fn pose(&mut self, clip: &[Model], axis: Mat4, t: f32, idle: Option<(&Level, f32)>) {
+        let phase = t * (clip.len() - 1) as f32;
+        let a = &clip[phase as usize];
+        let b = &clip[(phase.ceil() as usize).min(clip.len() - 1)];
+        for (i, node) in a.iter().enumerate() {
+            let mut m = animation::interpolate(node.matrix, b[i].matrix, phase.fract());
+            if let Some((level, weight)) = idle {
+                if (level.arm_starts[0]..level.leg_starts[1] + 5).contains(&i) {
+                    continue;
+                }
+                m = animation::interpolate(level.hang[i].matrix, m, weight);
+            }
+            self.node(node, axis * m);
+        }
+    }
     fn player(&mut self, sim: &Sim) {
         let p = &sim.player;
         let s = &sim.level;
@@ -614,22 +629,12 @@ impl<'a> Scene<'a, '_> {
                     Mat4::from_rotation_translation(v.rot, v.pos),
                 )
             }
-            Mode::Hang(_) => self.model(&s.hang, axis),
-            Mode::Transfer { t, from, to, .. } => {
-                let t = if s.holds[to].root.y >= from.y {
-                    t
-                } else {
-                    1. - t
-                };
-                self.model(
-                    &s.transfer[(t * (s.transfer.len() - 1) as f32).round() as usize],
-                    axis,
-                )
+            Mode::Climb(_) => {
+                let phase = 1. - (2. * p.climb_phase - 1.).abs();
+                self.pose(&s.transfer, axis, phase, Some((s, p.climb_weight * 0.48)));
+                sim.climb_limbs(axis, |node, m| self.node(node, m));
             }
-            Mode::Vault { t, .. } => self.model(
-                &s.climb[(t * (s.climb.len() - 1) as f32).round() as usize],
-                axis,
-            ),
+            Mode::Vault(v) => self.pose(&s.climb, axis, v.t, None),
             Mode::Free => {
                 let sample = sim.sample();
                 sample.for_each_bone(sim, axis, |node, matrix| self.node(node, matrix));

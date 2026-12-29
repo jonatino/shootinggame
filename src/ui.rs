@@ -6,24 +6,23 @@ const PALE: u32 = 0xe8e4da;
 const WHITE: u32 = 0xffffff;
 const DARK: u32 = 0x0a0c0e;
 const HELP: &[&str] = &[
-    "*WASD* move  *SHIFT* sprint  *SHIFT+W* climb  *C* climb",
-    "down / grab ledge  *S* let go  *SPACE* jump / vault",
-    "/ climb on top",
-    "*mouse* look (click game to lock, RMB drag",
-    "fallback)  *LMB* shoot (∞ ammo)  *1/2/3/4/5*",
-    "pistol/rifle/shotgun/machine RPG/A-10 20mm  *M*",
-    "audio",
-    "*6* demolition charges (LMB plant)  *F* detonate in",
-    "sequence",
-    "*E* pick up / enter / exit vehicle  *wheel* camera",
-    "distance  *ESC* pause / settings",
-    "Driving  *W / S* accelerate / reverse  *A / D*",
-    "steer  *SPACE* brake",
-    "Aircraft  *SPACE / CTRL* rise / descend  *W/S*",
-    "forward / back  *A/D* yaw",
-    "Military motor pool beyond the brick house",
-    "south of spawn",
-    "goal  blow everything up",
+    "*WASD* move    *SHIFT* sprint    *SPACE* jump",
+    "*SHIFT + W* run up walls and over rubble",
+    "*SPACE* catch an edge or boost up a wall",
+    "*W* up    *A / D* traverse    *S* drop",
+    "*C* hang from an edge / climb down",
+    "",
+    "*Mouse* look    *RMB* drag if unlocked",
+    "*LMB* fire    *Wheel* camera distance",
+    "*1/2/3* pistol / rifle / shotgun",
+    "*4/5* machine RPG / A-10 cannon",
+    "*6* charges    *LMB* plant    *F* detonate",
+    "*E* collect health / enter / exit vehicle",
+    "*M* audio    *ESC* pause and controls",
+    "",
+    "*W / S* drive    *A / D* steer    *SPACE* brake",
+    "*Aircraft*   *SPACE / CTRL* rise / descend",
+    "Motor pool south of the brick house",
 ];
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -234,18 +233,20 @@ impl Hud {
             o: (0., 0.),
             scale: (w / 800.).min(h / 580.).clamp(0.45, 1.),
         };
-        c.round(12., 12., 366., 377., DARK, 0.91);
-        for (i, line) in HELP.iter().enumerate() {
-            let mut x = 25.;
-            for (j, part) in line.split('*').enumerate() {
-                c.label(
-                    x,
-                    24. + i as f32 * 19.8,
-                    part,
-                    12.,
-                    if j % 2 == 1 { GOLD } else { PALE },
-                );
-                x += part.chars().count() as f32 * 7.225;
+        if self.paused {
+            c.round(12., 12., 350., 357., DARK, 0.91);
+            for (i, line) in HELP.iter().enumerate() {
+                let mut x = 25.;
+                for (j, part) in line.split('*').enumerate() {
+                    c.label(
+                        x,
+                        24. + i as f32 * 19.8,
+                        part,
+                        12.,
+                        if j % 2 == 1 { GOLD } else { PALE },
+                    );
+                    x += part.chars().count() as f32 * 7.225;
+                }
             }
         }
         let width = w / c.scale;
@@ -347,22 +348,66 @@ impl Hud {
             }
             prev = Some(p);
         }
+        let stats_left = w - 226. * c.scale;
         c.scale = 1.;
         let (cx, cy) = (w * 0.5, h * 0.5);
-        c.box_at(cx - 2., cy - 10., 4., 20., DARK, 0.5);
-        c.box_at(cx - 10., cy - 2., 20., 4., DARK, 0.5);
-        c.box_at(cx - 1., cy - 9., 2., 18., 0xffd28c, 0.85);
-        c.box_at(cx - 9., cy - 1., 18., 2., 0xffd28c, 0.85);
+        if sim.player.mode == game::Mode::Free {
+            c.box_at(cx - 2., cy - 10., 4., 20., DARK, 0.5);
+            c.box_at(cx - 10., cy - 2., 20., 4., DARK, 0.5);
+            c.box_at(cx - 1., cy - 9., 2., 18., 0xffd28c, 0.85);
+            c.box_at(cx - 9., cy - 1., 18., 2., 0xffd28c, 0.85);
+        }
+        if !self.paused
+            && let Some(point) = sim.target
+        {
+            // Use the rendered camera, including its shoulder offset and boom
+            // collision. The chevron marks the grip or the actual landing.
+            let cam = &sim.camera;
+            let to = point - cam.pos;
+            let depth = to.dot(cam.dir);
+            if depth > 0.1 {
+                let right = cam.dir.cross(Vec3::Y).normalize_or_zero();
+                let up = right.cross(cam.dir);
+                let scale = cy / (depth * (cam.fov.to_radians() * 0.5).tan());
+                let x = cx + scale * to.dot(right);
+                let y = cy - scale * to.dot(up);
+                // Keep the marker clear of the player's silhouette.
+                let head = sim.presented + Vec3::Y * 2.2 - cam.pos;
+                let top = cy
+                    - cy * head.dot(up)
+                        / (head.dot(cam.dir).max(0.1) * (cam.fov.to_radians() * 0.5).tan());
+                let tip = y.min(top).max(20.);
+                for (pad, color) in [(2., DARK), (0., GOLD)] {
+                    for i in 0..6 {
+                        let side = i as f32 * 1.7;
+                        for sign in [-1., 1.] {
+                            c.box_at(
+                                x + side * sign - 1.5 - pad,
+                                tip - side * 0.8 - 4. - pad,
+                                3. + pad * 2.,
+                                4. + pad * 2.,
+                                color,
+                                1.,
+                            );
+                        }
+                    }
+                }
+            }
+        }
         if sim.combat.marker > 0. {
             let d = 8. + sim.combat.marker * 30.;
             for k in [-d, d] {
                 c.line((cx - d, cy + k), (cx + d, cy - k), 3., 0xff463c)
             }
         }
-        if !sim.hint.is_empty() {
-            let size = (w * 1.52 / sim.hint.chars().count() as f32).min(15.);
-            c.centered(cx + 1., h - 80., &sim.hint, size, 0x121212);
-            c.centered(cx, h - 81., &sim.hint, size, WHITE)
+        if !sim.hint.is_empty() && !self.paused {
+            let count = sim.hint.chars().count() as f32;
+            let size = ((stats_left - 46.) / (count * 0.61)).clamp(8., 15.);
+            let width = (count * size * 0.61 + 30.).min(w);
+            let cx = cx.min(stats_left - width * 0.5).max(width * 0.5 + 6.);
+            let y = h - 46.;
+            c.round(cx - width * 0.5, y, width, 32., DARK, 0.88);
+            c.centered(cx, y + (30. - size) * 0.5, &sim.hint, size, PALE)
         }
         if !self.paused {
             return;

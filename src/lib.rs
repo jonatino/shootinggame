@@ -1,5 +1,6 @@
 use volta::glam::{IVec3, Mat3, Mat4, Quat, Vec3, Vec4, ivec3, vec3};
 mod animation;
+mod climbing;
 mod combat;
 mod game;
 mod integrity;
@@ -155,7 +156,7 @@ impl Stage for ProxyClimb {
             space: down(Key::Space),
             ctrl: down(Key::LeftControl) || down(Key::RightControl),
             jump: s.input.jump || keys.key_pressed(Key::Space),
-            descend: s.input.descend || keys.key_pressed(Key::C),
+            descend: s.input.descend || down(Key::C),
             fire: fired && !self.trigger_blocked,
             interact: s.input.interact || keys.key_pressed(Key::E),
             detonate: s.input.detonate || keys.key_pressed(Key::F),

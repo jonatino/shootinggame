@@ -20,9 +20,13 @@ Click Play or press Enter. Hold the right mouse button to look around when point
 
 | Action | Input |
 | --- | --- |
-| Move, sprint, jump or vault | WASD, Shift, Space |
-| Grab and climb, traverse, climb down | Shift+W, A/D, C |
-| Climb on top, descend or drop | Space, S |
+| Walk, sprint, jump | WASD, Shift, Space |
+| Run up walls, vault low cover and pull onto ledges | Hold Shift+W toward the surface |
+| Grab, vault or jump to a marked high edge | Space |
+| Move up, sideways or diagonally while attached | W, A/D or both |
+| Hang in place | Release movement |
+| Boost up or pull over a lip | Space while climbing |
+| Hang from an edge, descend, drop immediately | Face out and tap C, hold C, press S |
 | Aim, fire, adjust camera distance | Mouse, left button, scroll wheel |
 | Pistol, rifle, shotgun, machine RPG, A-10 cannon | 1–5 |
 | Select charges, plant, detonate in order | 6, left button, F |
@@ -30,6 +34,12 @@ Click Play or press Enter. Hold the right mouse button to look around when point
 | Accelerate or reverse, steer, brake | W/S, A/D, Space |
 | Fly forward or back, yaw, rise or descend | W/S, A/D, Space/Ctrl |
 | Toggle sound, pause and change settings | M, Esc |
+
+### Climbing through damage
+
+Aim toward the surface you want to climb. The gold marker and prompt show the available action. Keep holding Shift+W to chain a run, climb and pull-up. Release movement to hang, then use A/D to move around a corner. On a wall, W continues upward even after you release Shift. Firing suppresses automatic grabs when running into cover.
+
+Blow an opening in the brick house and try climbing the exposed edges of the floors. For a slab above head height, press Space at the jump prompt and hold W to pull through. A normal sprint takes you underneath. Large pieces of rubble become usable as they settle. If your grip breaks or the piece falls away, look for a new surface.
 
 ## Build the web version
 
@@ -53,7 +63,7 @@ The Volta CLI builds into `web/pkg` and serves `web/index.html`. Run `tools/pack
 
 Change placements, body transforms, actor routes, pickups and vehicle specifications in `assets/city/layout.json`. Each grid has a byte offset into `voxels.bin`. The cell at `(x, y, z)` is at `offset + x + width * (z + depth * y)`. Zero is empty. Other bytes index `palette.json`, where each row holds the material ID and RGB values. Repeated props can share a range on disk. To give one prop its own shape, append a copy of its cells and change its offset.
 
-`holds.json` stores climb points, their supporting grid IDs, links by array index and optional vault positions. Update those points when moving or reshaping climbable surfaces. `models.json.gz` contains gzip-compressed JSON with geometry, model templates and animation poses. Cargo validates the grid ranges, palette indices and climb links and rebuilds on asset changes.
+`src/climbing.rs` probes the live voxel geometry, so changing the map requires no extra traversal data. `models.json.gz` contains gzip-compressed JSON with geometry, model templates and animation poses. Cargo validates the grid ranges, palette indices and climbing rigs and rebuilds on asset changes.
 
 The game embeds the 14 Vorbis effects in `assets/sfx`. To regenerate them with FFmpeg installed, run `cargo run --locked --example sounds -- assets/sfx`. Pass a different output directory to compare new effects before replacing the originals.
 
@@ -63,7 +73,7 @@ The Rust animation code blends clips from the original character rig and adjusts
 
 ```sh
 cargo test --locked --lib regression::movement_and_fire
-cargo test --locked --lib regression::traversal_summit
+cargo test --locked --lib regression::traversal
 cargo test --locked --lib regression::tower_footing
 cargo run --locked -- --smoke
 npm run test:volta

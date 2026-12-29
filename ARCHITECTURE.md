@@ -8,8 +8,9 @@ entry point loads the generated bindings and starts the same Rust stage.
 | --- | --- |
 | `src/lib.rs` | Volta stage, input sampling, pause state, simulation clock, audio and saves |
 | `src/pointer.rs` | Relative motion through SDL or browser APIs and pointer lock status |
-| `build.rs`, `assets/city/`, `src/level.rs` | Validate and embed the city, then load the authored grids, poses, climb graph and spawns |
-| `src/game.rs` | Player motion, collision, climbing, vaults, interactions and camera |
+| `build.rs`, `assets/city/`, `src/level.rs` | Validate and embed the city, then load the authored grids, poses and spawns |
+| `src/game.rs` | Player motion, collision, interactions and camera |
+| `src/climbing.rs` | Grips on live geometry, traversal input, vaults and landing checks |
 | `src/combat.rs` | Weapons, demolition charges, projectiles, enemies, damage and pickups |
 | `src/vehicle.rs` | Entering, driving, flying, ramming and exiting vehicles |
 | `src/voxel.rs` | Voxel queries, edits, destruction, splitting, fire and particles |
@@ -33,6 +34,20 @@ The character rig shares one mesh order across weapon poses. Each entry in
 During rendering, each grounded leg probes the current surface beneath the
 ankle. A two-bone solver adjusts the knee and ankle while preserving the gait
 clip’s foot lift and toe roll.
+
+## Climbing
+
+The controller and HUD use the same forward probes. They resolve the current
+voxel faces, including those exposed by a cut. A reachable opening must have
+standing room and a clear approach. A high shelf needs an explicit jump.
+The controller checks clearance again during the move.
+
+An anchor records a body ID, cell index, local contact and normal. A moving
+body carries the climber or standing player. If the cell breaks, a replacement
+must still be at the hand, as can happen when a slab splits into a new body.
+A/D follows the wall tangent. Vertical input alone never initiates a corner
+turn. The renderer blends the authored poses and solves the elbows and knees
+against the wall as distance advances the climbing cycle.
 
 ## Voxel destruction
 

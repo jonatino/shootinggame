@@ -123,19 +123,9 @@ fn plant_leg(sim: &Sim, axis: Mat4, leg: &mut [Mat4; 5]) {
     // Preserve the knee's bend direction. Clamp the ankle to the reachable
     // arc when the outside boot hangs over an edge.
     let target = surface + up * (ankle.y - sim.presented.y);
-    let Some(d) = (target - hip).try_normalize() else {
+    let Some((new_knee, new_ankle)) = solve_limb(hip, knee - hip, target, THIGH, SHIN) else {
         return;
     };
-    let bend = (knee - hip).reject_from_normalized(d).normalize_or_zero();
-    if bend == Vec3::ZERO {
-        return;
-    }
-    let reach = target
-        .distance(hip)
-        .clamp(THIGH - SHIN + 0.001, THIGH + SHIN - 0.001);
-    let along = (reach * reach + THIGH * THIGH - SHIN * SHIN) / (2. * reach);
-    let new_knee = hip + d * along + bend * (THIGH * THIGH - along * along).max(0.).sqrt();
-    let new_ankle = hip + d * reach;
 
     let pivot = |from: Vec3, to: Vec3, q: Quat| Mat4::from_rotation_translation(q, to - q * from);
     let upper = Quat::from_rotation_arc(
@@ -159,4 +149,104 @@ fn plant_leg(sim: &Sim, axis: Mat4, leg: &mut [Mat4; 5]) {
     let foot = pivot(ankle, new_ankle, tilt);
     *boot = foot * *boot;
     *sole = foot * *sole;
+}
+
+pub fn interpolate(a: Mat4, b: Mat4, t: f32) -> Mat4 {
+    let (scale, q, p) = a.to_scale_rotation_translation();
+    let (_, r, end) = b.to_scale_rotation_translation();
+    Mat4::from_scale_rotation_translation(
+        scale,
+        q.normalize().slerp(r.normalize(), t),
+        p.lerp(end, t),
+    )
+}
+
+// The two links keep their authored lengths even when a surface moves
+// beyond reach. The bend vector determines the elbow or knee plane.
+fn solve_limb(base: Vec3, bend: Vec3, goal: Vec3, a: f32, b: f32) -> Option<(Vec3, Vec3)> {
+    let d = (goal - base).try_normalize()?;
+    let pole = bend.reject_from_normalized(d).try_normalize()?;
+    let reach = goal
+        .distance(base)
+        .clamp((a - b).abs() + 0.001, a + b - 0.001);
+    let along = (reach * reach + a * a - b * b) / (2. * reach);
+    let joint = base + d * along + pole * (a * a - along * along).max(0.).sqrt();
+    Some((joint, base + d * reach))
+}
+
+impl Sim {
+    // Start from the authored hanging pose and articulate each chain about
+    // its own shoulder or hip. Opposite hands and boots recover together.
+    pub fn climb_limbs(&self, axis: Mat4, mut draw: impl FnMut(&Node, Mat4)) {
+        let p = &self.player;
+        let model = &self.level.hang;
+        let outward = axis.z_axis.truncate();
+        let right = axis.x_axis.truncate();
+        for side in 0..2 {
+            let sign = if side == 0 { -1. } else { 1. };
+            for hand in [true, false] {
+                // Mesh spans are shoulder / elbow / glove or thigh / shin / boot.
+                let (first, upper, lower, joint, end, count, a, b) = if hand {
+                    (self.level.arm_starts[side], 3, 8, 6, 11, 18, 0.42, 0.33)
+                } else {
+                    (self.level.leg_starts[side], 0, 2, 1, 3, 5, 0.5, 0.48)
+                };
+                let nodes = &model[first..first + count];
+                let top = axis * nodes[upper].matrix;
+                let bottom = axis * nodes[lower].matrix;
+                let base = top.transform_point3(Vec3::Y * (a * 0.5));
+                let elbow = bottom.transform_point3(Vec3::Y * (b * 0.5));
+                let wrist = bottom.transform_point3(-Vec3::Y * (b * 0.5));
+                let phase = (p.climb_phase + if hand == (side == 0) { 0. } else { 0.5 }).fract();
+                let wave = (phase * std::f32::consts::TAU).sin();
+                let lift = (-(phase * std::f32::consts::TAU).cos()).max(0.) * p.climb_weight;
+                let (x, y, offset) = if hand {
+                    (0.32, 2.01, 0.14)
+                } else {
+                    (0.23, 0.49, 0.1125)
+                };
+                let probe = self.presented + right * x * sign + Vec3::Y * y
+                    - p.climb_dir * (wave * 0.235 * p.climb_weight);
+                let from = probe + outward * 0.24;
+                let reach = self
+                    .world
+                    .ray(from, -outward, 1.32, 0)
+                    .filter(|h| h.normal.dot(outward) > 0.4)
+                    .map_or(0.6, |h| h.distance);
+                let goal = from - outward * (reach - offset - 0.14 * lift);
+                let pole = right * sign * 0.78
+                    + if hand {
+                        outward - Vec3::Y * 0.4
+                    } else {
+                        -outward
+                    };
+                let Some((hinge, tip)) = solve_limb(base, pole, goal, a, b) else {
+                    for node in nodes {
+                        draw(node, axis * node.matrix);
+                    }
+                    continue;
+                };
+                let align = |old: Mat4, dir: Vec3, at: Vec3, to: Vec3| {
+                    let q = Quat::from_rotation_arc(
+                        -old.y_axis.truncate().normalize(),
+                        dir.normalize(),
+                    );
+                    Mat4::from_rotation_translation(q, to - q * at)
+                };
+                let upper_rot = align(top, hinge - base, base, base);
+                let lower_rot = align(bottom, tip - hinge, elbow, hinge);
+                let contact = Mat4::from_translation(tip - wrist);
+                for (i, node) in nodes.iter().enumerate() {
+                    let xform = if i < joint {
+                        upper_rot
+                    } else if i < end {
+                        lower_rot
+                    } else {
+                        contact
+                    };
+                    draw(node, xform * axis * node.matrix);
+                }
+            }
+        }
+    }
 }

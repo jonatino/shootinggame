@@ -10,11 +10,12 @@ pub struct Level {
     pub cube: usize,
     pub ball: usize,
     pub plane: usize,
+    /// Shoulder, elbow and glove groups in the climbing rig.
+    pub arm_starts: [usize; 2],
     /// First mesh of each thigh, knee pad, shin, boot and sole sequence.
     pub leg_starts: [usize; 2],
     pub palette: Vec<[u8; 4]>,
     pub grids: Vec<Grid>,
-    pub holds: Vec<Hold>,
     pub actors: Vec<ActorSpec>,
     pub packs: Vec<Vec3>,
     pub pack: Model,
@@ -71,17 +72,6 @@ pub struct Grid {
     pub explosive: Option<Blast>,
     #[cfg(test)]
     pub name: String,
-}
-#[derive(Deserialize)]
-pub struct Hold {
-    pub point: Vec3,
-    pub normal: Vec3,
-    pub root: Vec3,
-    pub grid: usize,
-    pub up: Vec<usize>,
-    pub down: Vec<usize>,
-    pub side: Vec<usize>,
-    pub vault: Option<Vec3>,
 }
 #[derive(Deserialize)]
 pub struct ActorSpec {

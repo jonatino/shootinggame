@@ -2,6 +2,7 @@
   "cube": 0,
   "ball": 1,
   "plane": 2,
+  "arm_starts": [17, 35],
   "leg_starts": [53, 58],
   "grids": [
     {

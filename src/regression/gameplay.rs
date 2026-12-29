@@ -67,6 +67,9 @@ fn fast_fall_and_sprint_do_not_cross_thin_geometry() {
     block(&mut s, vec3(-2., 2., -1.25), ivec3(16, 14, 1), 6, true);
     s.input.sprint = true;
     s.input.forward = 1.;
+    // Firing keeps the player running against cover without auto-climbing.
+    s.input.fire = true;
+    s.combat.cooldown = 1.;
     advance(&mut s, 60);
     assert!((s.player.pos.z + 1. - RADIUS).abs() < 0.005);
 }

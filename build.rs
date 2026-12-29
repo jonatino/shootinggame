@@ -37,29 +37,32 @@ fn main() -> Result<(), Box<dyn Error>> {
         grid.as_object_mut().unwrap().remove("offset");
         grid["cells"] = cells.into();
     }
-    let holds = json("holds.json")?;
-    let graph = holds.as_array().ok_or("missing holds")?;
-    for (i, hold) in graph.iter().enumerate() {
-        let grid = hold["grid"].as_u64().ok_or("missing hold surface")?;
-        if grid != 0 && !ids.contains(&grid) {
-            return Err(format!("hold {i} refers to unknown grid {grid}").into());
-        }
-        for key in ["up", "down", "side"] {
-            let links = hold[key].as_array().ok_or("missing hold links")?;
-            if links
-                .iter()
-                .any(|v| v.as_u64().is_none_or(|j| j >= graph.len() as u64))
-            {
-                return Err(format!("invalid {key} link on hold {i}").into());
-            }
-        }
-    }
     level["palette"] = palette;
-    level["holds"] = holds;
 
     let file = fs::File::open(directory.join("models.json.gz"))?;
     let mut models: Value = serde_json::from_reader(GzDecoder::new(file))?;
     let [left, right]: [usize; 2] = serde_json::from_value(level["leg_starts"].clone())?;
+    let arms: [usize; 2] = serde_json::from_value(level["arm_starts"].clone())?;
+    let count = models["hang"]
+        .as_array()
+        .ok_or("missing climbing rig")?
+        .len();
+    if arms[0].saturating_add(18) > arms[1]
+        || arms[1].saturating_add(18) > left
+        || right.saturating_add(5) > count
+    {
+        return Err("invalid limb ranges in climbing rig".into());
+    }
+    for name in ["transfer", "climb"] {
+        let frames = models[name].as_array().ok_or("missing climbing clip")?;
+        if frames.is_empty()
+            || frames
+                .iter()
+                .any(|pose| pose.as_array().map(Vec::len) != Some(count))
+        {
+            return Err(format!("{name} clip does not match the climbing rig").into());
+        }
+    }
     for rig in models["weapons"].as_array().ok_or("missing player rigs")? {
         let nodes = rig["model"].as_array().ok_or("missing player model")?.len();
         if left.saturating_add(5) > right || right.saturating_add(5) > nodes {
