@@ -1,0 +1,32 @@
+name: Update Volta Games
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: volta-games-dispatch
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The private hub builds its own checkout of this branch. No game source
+      # executes in the job that requests publication.
+      - id: hub
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.HUB_APP_CLIENT_ID }}
+          private-key: ${{ secrets.HUB_APP_PRIVATE_KEY }}
+          owner: VoltaSoftware
+          repositories: volta-games
+          permission-actions: write
+      - name: Request proxy-climb build and deployment
+        env:
+          GH_TOKEN: ${{ steps.hub.outputs.token }}
+        run: |
+          gh workflow run pages.yml --repo VoltaSoftware/volta-games --ref main -f game=proxy-climb
