@@ -2,6 +2,290 @@
 //! the same time, locomotion, landing, pitch and recoil sample.
 use crate::{game::*, level::*, *};
 
+// The weapon is mounted on the leaning upper body. Store its last visible
+// transform across simulation ticks (including a press between frames).
+const MOUNTS: [Vec3; 6] = [
+    vec3(-0.62, 1.34, 0.12),
+    vec3(-0.44, 1.34, 0.19),
+    vec3(-0.43, 1.34, 0.18),
+    vec3(-0.4, 1.37, 0.17),
+    vec3(-0.42, 1.35, 0.19),
+    vec3(-0.62, 1.34, 0.12),
+];
+const TIPS: [Vec3; 6] = [
+    vec3(0., 0.02, -0.21),
+    vec3(0., 0., -0.58),
+    vec3(0., 0.01, -0.62),
+    vec3(0., 0.02, -0.82),
+    vec3(0., 0., -0.86),
+    vec3(0., 0.04, -0.12),
+];
+const PRIMARY: [Vec3; 6] = [
+    vec3(0., -0.05, -0.03),
+    vec3(0., -0.07, 0.14),
+    vec3(0., -0.07, 0.22),
+    vec3(0., -0.07, 0.05),
+    vec3(0., -0.09, 0.18),
+    vec3(0., -0.05, -0.03),
+];
+const SUPPORT: [Option<Vec3>; 6] = [
+    None,
+    Some(vec3(-0.05, -0.03, -0.18)),
+    Some(vec3(-0.05, -0.025, -0.25)),
+    Some(vec3(-0.04, -0.015, -0.28)),
+    Some(vec3(-0.06, -0.02, -0.24)),
+    None,
+];
+
+// Work in the tilted chest frame so turning, landing and gait move the
+// shoulders, weapon and hands together. Only the end target is damped.
+struct Arm {
+    shoulder: Vec3,
+    target: Option<Vec3>,
+    palm: Quat,
+    transforms: [Mat4; 3],
+}
+impl Arm {
+    fn new(x: f32) -> Self {
+        Self {
+            shoulder: vec3(x, 1.51, -0.24),
+            target: None,
+            palm: Quat::IDENTITY,
+            transforms: [Mat4::IDENTITY; 3],
+        }
+    }
+    fn solve(&mut self, goal: Vec3, pole: Vec3, grip: Option<Quat>, blend: f32) {
+        let target = self.target.map_or(goal, |prev| prev.lerp(goal, blend));
+        let d = (target - self.shoulder).normalize_or(Vec3::NEG_Y);
+        let target = self.shoulder + d * self.shoulder.distance(target).clamp(0.1, 0.74);
+        let bend = pole
+            .reject_from_normalized(d)
+            .normalize_or(d.any_orthonormal_vector());
+        let Some((joint, tip)) = solve_limb(self.shoulder, bend, target, 0.42, 0.33) else {
+            return;
+        };
+        self.target = Some(tip);
+        // A bend pole fixes twist even when a forearm points straight up.
+        let frame = |start: Vec3, end: Vec3| {
+            let y = (start - end).normalize();
+            let x = bend
+                .reject_from_normalized(y)
+                .normalize_or(y.any_orthonormal_vector());
+            Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))).normalize()
+        };
+        let upper = frame(self.shoulder, joint);
+        let lower = frame(joint, tip);
+        let local = grip.map_or(Quat::IDENTITY, |q| lower.conjugate() * q);
+        self.palm = self.palm.slerp(local, blend);
+        self.transforms = [
+            Mat4::from_rotation_translation(upper, self.shoulder),
+            Mat4::from_rotation_translation(lower, joint),
+            Mat4::from_rotation_translation(lower * self.palm, joint - lower * Vec3::Y * 0.34),
+        ];
+    }
+    // Recover mesh offsets relative to the three joints in the baked pose.
+    fn matrices(&self, chest: Mat4, bones: &[Mat4]) -> [Mat4; 3] {
+        let roots = [
+            bones[3] * Mat4::from_translation(Vec3::Y * 0.21),
+            bones[8] * Mat4::from_translation(Vec3::Y * 0.165),
+            bones[11] * Mat4::from_translation(vec3(0., 0.045, -0.015)),
+        ];
+        std::array::from_fn(|i| chest * self.transforms[i] * roots[i].inverse())
+    }
+}
+pub struct WeaponPose {
+    arms: [Arm; 2],
+    chest: Mat4,
+    mount: Vec3,
+    angles: Vec3,
+    lean: Vec3,
+    sprint: f32,
+    rotor_speed: f32,
+    rotor: f32,
+    gun: Mat4,
+    pub acceleration: Vec3,
+    pub target_heading: f32,
+    pub load: f32,
+    pub speed: f32,
+}
+impl Default for WeaponPose {
+    fn default() -> Self {
+        Self {
+            mount: vec3(0.24, 1.23, 0.34),
+            angles: Vec3::ZERO,
+            lean: Vec3::ZERO,
+            sprint: 0.,
+            rotor_speed: 0.,
+            rotor: 0.,
+            gun: Mat4::IDENTITY,
+            chest: Mat4::IDENTITY,
+            arms: [Arm::new(0.4), Arm::new(-0.4)],
+            target_heading: 0.,
+            acceleration: Vec3::ZERO,
+            load: 0.,
+            speed: 0.,
+        }
+    }
+}
+fn angle_delta(d: f32) -> f32 {
+    d.sin().atan2(d.cos())
+}
+fn euler(v: Vec3) -> Mat4 {
+    Mat4::from_quat(Quat::from_euler(volta::glam::EulerRot::XYZ, v.x, v.y, v.z))
+}
+impl Sim {
+    pub fn update_pose(&mut self, dt: f32) {
+        use std::f32::consts::{PI, TAU};
+        let p = &mut self.player;
+        let pose = &mut self.pose;
+        let weapon = self.combat.weapon;
+        let ready = p.grounded && p.mode == Mode::Free && p.recovery <= 0.;
+        let spinning = ready && weapon == 4 && self.input.fire;
+        pose.rotor_speed += (if spinning { 46. } else { 0. } - pose.rotor_speed)
+            * blend(if spinning { 18. } else { 8. }, dt);
+        pose.rotor = (pose.rotor + pose.rotor_speed * dt) % TAU;
+        pose.sprint += (f32::from(p.run) - pose.sprint) * blend(10., dt);
+        if p.mode != Mode::Free {
+            pose.load *= (-12. * dt).exp();
+            pose.acceleration *= (-12. * dt).exp();
+            pose.speed = 0.;
+            return;
+        }
+        let now = self.ticks as f32 / 120.;
+        let walk = p.grounded && pose.speed > 0.01;
+        let run = pose.sprint * f32::from(walk);
+        if walk {
+            p.phase = (p.phase + dt * (10.2 + 4. * (pose.speed / WALK).min(1.) + run * 7.2)) % TAU;
+        }
+        let sway = p.phase.sin() * f32::from(walk);
+        let step = (2. * p.phase).cos() * f32::from(walk);
+        let bounce = step * (0.058 + 0.045 * run);
+        let yaw = pose.target_heading;
+        p.heading += angle_delta(yaw - p.heading) * blend(22., dt);
+        let local = Quat::from_rotation_y(-p.heading - PI);
+        let vel = (local * p.vel / WALK).clamp(Vec3::NEG_ONE, Vec3::ONE);
+        let accel = local * pose.acceleration;
+        let turn = (angle_delta(yaw - p.heading) * 0.8).clamp(-1., 1.);
+        let aim = local * self.camera.dir;
+        let roll = self.combat.kick_roll * f32::from(ready);
+        let kick = self.combat.recoil * f32::from(ready);
+        let recoil = self.combat.kick_pitch * f32::from(ready);
+        let stride = if p.run {
+            0.07
+        } else if walk {
+            0.025
+        } else if !p.grounded {
+            -0.08
+        } else {
+            0.
+        };
+        let lean = vec3(
+            (vel.z * 0.08 + pose.load * 0.025 + accel.z * 0.045 + stride
+                - p.landing * 0.1
+                - kick * 0.045)
+                .clamp(-0.08, 0.2),
+            0.,
+            (-vel.x * 0.035 + turn * 0.045 + roll * 0.25).clamp(-0.14, 0.14),
+        );
+        pose.lean = pose.lean.lerp(lean, blend(10., dt));
+        let ratio = (self.combat.cooldown / combat::ROF[weapon]).clamp(0., 1.) as f32;
+        let shift = if walk {
+            vec3(
+                sway * (0.026 + run * 0.045) + vel.x * 0.018,
+                -step * (0.03 + run * 0.045) - pose.load * 0.02,
+                p.phase.cos() * (0.02 + run * 0.035) - vel.z * 0.018,
+            )
+        } else {
+            vec3((now * 0.8).cos() * 0.0025, (now * 1.2).sin() * 0.003, 0.)
+        };
+        let target = MOUNTS[weapon]
+            + shift
+            + vec3(0.055, -0.19, 0.18) * pose.sprint
+            + vec3(
+                accel.x * 0.022,
+                -accel.z * 0.022 + p.landing * 0.025 + kick * 0.014,
+                -ratio * 0.07 - kick * 0.045 + accel.z * 0.018,
+            );
+        pose.mount = pose.mount.lerp(target, blend(16., dt));
+        let pitch = (-aim.y).atan2(flat(aim).length().max(0.001))
+            - ratio * if weapon == 3 { 0.08 } else { 0.045 }
+            + pose.sprint * 0.33
+            - recoil * 0.72
+            + step * (0.02 + run * 0.035);
+        let azimuth = aim.x.atan2(aim.z.max(0.001)).clamp(-1.35, 1.35) + PI;
+        let bank = sway * (0.05 + run * 0.065) - pose.sprint * 0.18 - vel.x * 0.035
+            + turn * 0.04
+            + roll * 0.8;
+        pose.angles.x += (pitch - pose.angles.x) * blend(18., dt);
+        pose.angles.y += angle_delta(azimuth - pose.angles.y) * blend(18., dt);
+        pose.angles.z += (bank - pose.angles.z) * blend(16., dt);
+        // The authored player faces +Z. Rust's player faces -Z.
+        pose.chest = Mat4::from_translation(Vec3::Y * (0.15 + bounce))
+            * Mat4::from_rotation_y(PI)
+            * euler(pose.lean);
+        pose.gun = pose.chest * Mat4::from_translation(pose.mount) * euler(pose.angles);
+
+        let follow = blend(18., dt);
+        let two_handed = ready && weapon != 0;
+        let lift = if ready {
+            if weapon == 0 { 0.018 } else { 0.032 }
+        } else {
+            0.
+        } + kick * 0.018;
+        let height = 1.51 + lift;
+        let depth = -0.24 + f32::from(ready) * 0.035 - kick * 0.03;
+        let swing = sway * (0.035 + run * 0.04);
+        let travel = if walk {
+            p.phase.cos() * (0.03 + run * 0.05)
+        } else {
+            0.
+        };
+        let [left, right] = &mut pose.arms;
+        left.shoulder = left.shoulder.lerp(
+            vec3(
+                if two_handed { 0.28 } else { 0.4 },
+                height + swing,
+                depth - travel + f32::from(two_handed) * 0.24,
+            ),
+            follow,
+        );
+        right.shoulder = right
+            .shoulder
+            .lerp(vec3(-0.4, height - swing, depth + travel), follow);
+
+        let orientation = Quat::from_mat4(&euler(pose.angles));
+        let handle = |p: Vec3| pose.mount + orientation * p;
+        let support = SUPPORT[weapon];
+        let offhand = vec3(
+            0.35 - sway * (0.018 + run * 0.014),
+            0.82 + (-sway).max(0.) * (0.05 + run * 0.045),
+            0.02 - sway * (0.16 + run * 0.12),
+        );
+        let load = if support.is_some() { 1. } else { 0.42 };
+        let sprint = pose.sprint;
+        left.solve(
+            support.map_or(offhand, handle),
+            vec3(
+                1. + load * 0.16 - sprint * 0.18 + accel.x * 0.22,
+                -0.27 - sprint * 0.07 - accel.z * 0.04 - kick * 0.07,
+                -0.7 - load * 0.05,
+            ),
+            support.map(|_| orientation * Quat::from_rotation_y(-PI * 0.5)),
+            follow,
+        );
+        right.solve(
+            handle(PRIMARY[weapon]),
+            vec3(
+                -1. - load * 0.08 + sprint * 0.18 + accel.x * 0.16,
+                -0.31 - sprint * 0.04 - accel.z * 0.035 - kick * 0.07,
+                -0.76,
+            ),
+            Some(orientation * Quat::from_rotation_y(PI * 0.5)),
+            follow,
+        );
+    }
+}
+
 pub struct Sample<'a> {
     pub rig: &'a Rig,
     a: &'a Pose,
@@ -11,7 +295,9 @@ pub struct Sample<'a> {
     aim: &'a Pose,
     pitch: f32,
     recoil: f32,
-    muzzle_delta: Mat4,
+    weapon: Mat4,
+    rotor: Option<Mat4>,
+    arms: [(usize, [Mat4; 3]); 2],
     weapon_start: usize,
     landing: f32,
 }
@@ -37,15 +323,22 @@ impl Sim {
         } else {
             (&rig.down, pitch / 1.25)
         };
-        // The baked kick includes 0.14 radians of pitch per unit load.
-        // Apply only the residual from the two independently damped angles.
-        let extra = 0.72 * (self.combat.kick_pitch - 0.14 * self.combat.recoil);
-        let tilt =
-            Quat::from_rotation_x(extra) * Quat::from_rotation_z(self.combat.kick_roll * 0.8);
-        let grip = vec3(rig.idle.muzzle.x, 1.48, 0.);
+        let pivot = rig.idle.muzzle - TIPS[self.combat.weapon];
         Sample {
+            arms: std::array::from_fn(|side| {
+                let start = self.level.arm_starts[side];
+                (
+                    start,
+                    self.pose.arms[side].matrices(self.pose.chest, &rig.idle.bones[start..]),
+                )
+            }),
             weapon_start: self.level.leg_starts[1] + 5,
-            muzzle_delta: Mat4::from_rotation_translation(tilt, grip - tilt * grip),
+            weapon: self.pose.gun * Mat4::from_translation(-pivot),
+            rotor: (self.combat.weapon == 4).then(|| {
+                self.pose.gun
+                    * Mat4::from_rotation_z(self.pose.rotor)
+                    * Mat4::from_translation(-pivot)
+            }),
             rig,
             a,
             b,
@@ -58,10 +351,7 @@ impl Sim {
         }
     }
     pub fn muzzle(&self) -> Vec3 {
-        let sample = self.sample();
-        let pos = sample
-            .muzzle_delta
-            .transform_point3(sample.point(|p| p.muzzle));
+        let pos = self.pose.gun.transform_point3(TIPS[self.combat.weapon]);
         self.presented + Quat::from_rotation_y(self.player.heading) * pos
     }
 }
@@ -75,6 +365,27 @@ impl Sample<'_> {
         v
     }
     pub fn bone(&self, i: usize) -> Mat4 {
+        for (start, transforms) in &self.arms {
+            let offset = i.wrapping_sub(*start);
+            if offset < 18 {
+                let part = if offset < 6 {
+                    0
+                } else if offset < 11 {
+                    1
+                } else {
+                    2
+                };
+                return transforms[part] * self.rig.idle.bones[i];
+            }
+        }
+        if i >= self.weapon_start {
+            let transform = if i >= self.weapon_start + 4 {
+                self.rotor.unwrap_or(self.weapon)
+            } else {
+                self.weapon
+            };
+            return transform * self.rig.idle.bones[i];
+        }
         let (scale, idle, _) = self.rig.idle.bones[i].to_scale_rotation_translation();
         let rotation = |p: &Pose| p.bones[i].to_scale_rotation_translation().1.normalize();
         let idle = idle.normalize();
@@ -83,16 +394,11 @@ impl Sample<'_> {
         let q = offset(&self.rig.kick, self.recoil)
             * offset(self.aim, self.pitch)
             * idle.slerp(walk, self.weight);
-        let m = Mat4::from_scale_rotation_translation(
+        Mat4::from_scale_rotation_translation(
             scale,
             q,
             self.point(|p| p.bones[i].w_axis.truncate()),
-        );
-        if i >= self.weapon_start {
-            self.muzzle_delta * m
-        } else {
-            m
-        }
+        )
     }
 }
 

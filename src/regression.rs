@@ -30,6 +30,7 @@ fn block(s: &mut Sim, origin: Vec3, size: IVec3, kind: u8, fixed: bool) -> usize
     s.world.next_id += 1;
     let material = s.world.palette.iter().position(|k| k[0] == kind).unwrap() as u8;
     let grid = Grid {
+        surface: Default::default(),
         id,
         origin,
         size,
@@ -272,7 +273,7 @@ fn tower_footing() {
                 fire: 0.15,
             },
             true,
-        )
+        );
     }
     let mut top = 0f32;
     let mut rubble = 0;
@@ -562,6 +563,11 @@ fn loads_cantilever_loses_a_shared_face() {
     }
     b.check = 0.;
     assert_eq!(s.world.integrity(0, false).1.len(), 16);
+    // The 80 ms load check lands on the fifth tick.
+    for _ in 0..4 {
+        s.world.step(1. / 60.);
+        assert!(s.world.bodies.iter().all(|b| b.grid.fixed));
+    }
     s.world.step(1. / 60.);
     assert!(
         s.world

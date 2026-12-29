@@ -4,12 +4,14 @@ mod animation;
 mod benchmark;
 mod climbing;
 mod combat;
+mod effects;
 mod game;
 mod integrity;
 mod level;
 mod meshing;
 mod physics;
 use volta::pointer;
+mod random;
 mod render;
 mod rigid;
 mod ui;
@@ -40,11 +42,15 @@ impl ProxyClimb {
             return;
         }
 
-        let step = self.clock.run(dt as f64, Some(std::time::Duration::from_millis(8)), || s.tick());
+        let step = self
+            .clock
+            .run(dt as f64, Some(std::time::Duration::from_millis(8)), || {
+                s.tick()
+            });
         s.present(dt, step.alpha);
-        for sound in s.world.sounds.drain(..).take(24) {
+        for (sound, level) in s.world.sounds.drain(..) {
             if self.hud.sound {
-                ctx.audio.play(sound).volume(1.)
+                ctx.audio.play(sound).volume(level)
             }
         }
     }
@@ -71,9 +77,28 @@ impl Stage for ProxyClimb {
             "rpg",
             "cannon",
             "crash",
+            "crash-10",
+            "crash-20",
+            "crash-30",
+            "crash-40",
+            "crash-50",
+            "crash-60",
+            "crash-70",
+            "crash-80",
+            "crash-90",
             "crumble",
+            "crumble-30",
+            "crumble-40",
+            "crumble-50",
+            "crumble-60",
+            "crumble-70",
+            "crumble-80",
+            "crumble-90",
             "explosion",
             "glass",
+            "glass-25",
+            "glass-50",
+            "glass-75",
             "hit",
             "hurt",
             "jump",

@@ -1,4 +1,4 @@
-//! Measurements from 68b56e4's CPU harness, seed 41. See PARITY.md.
+//! Measurements from 68b56e4's CPU harness. See PARITY.md.
 use super::*;
 
 #[derive(serde::Deserialize)]
@@ -272,15 +272,43 @@ fn one_round_shatters_two_panes_independently() {
     );
 }
 
+#[derive(serde::Deserialize)]
+struct CannonReference {
+    checkpoints: Vec<Checkpoint>,
+    rays: Vec<[f32; 6]>,
+    arms: Vec<[Vec3; 6]>,
+}
+#[derive(serde::Deserialize)]
+struct Checkpoint(usize, usize, usize, Vec<(usize, Vec<usize>)>);
+
 #[test]
-fn cannon_replay() {
-    let mut s = city(41);
-    let before: Vec<_> = s
+fn city_collision_surfaces_match_the_original() {
+    let s = city(41);
+    let surface = |id| s.world.bodies[s.world.find(id).unwrap()].grid.surface;
+    assert!(matches!(surface(13), Surface::Glass));
+    assert!(matches!(surface(30), Surface::Wood));
+    assert_eq!(
+        s.world
+            .bodies
+            .iter()
+            .filter(|b| matches!(b.grid.surface, Surface::Wood))
+            .count(),
+        31
+    );
+}
+
+type FixedGrid = (usize, usize, Vec<u8>);
+
+fn cannon_start(seed: u64) -> (Sim, Vec<FixedGrid>) {
+    let mut s = city(seed);
+    // Track individual occupied cells so a similarly sized hole in the
+    // wrong window fails even if the total loss is identical.
+    let fixed: Vec<_> = s
         .world
         .bodies
         .iter()
         .filter(|b| b.grid.fixed)
-        .map(|b| (b.grid.id, b.alive))
+        .map(|b| (b.grid.id, b.alive, b.grid.cells.clone()))
         .collect();
     for _ in 0..840 {
         s.tick();
@@ -293,44 +321,218 @@ fn cannon_replay() {
     s.camera.pitch = 0.02;
     s.present(1., 1.);
     s.input.fire = true;
+    (s, fixed)
+}
+
+fn check_grid_damage(
+    s: &Sim,
+    fixed: &mut [FixedGrid],
+    frame: usize,
+    bodies: usize,
+    removed: &[(usize, Vec<usize>)],
+) -> Vec<(usize, usize)> {
+    let mut damaged = vec![];
+    for (id, initial, cells) in fixed {
+        let body = &s.world.bodies[s.world.find(*id).unwrap()];
+        if let Some((_, indices)) = removed.iter().find(|(i, _)| i == id) {
+            for &i in indices {
+                assert_ne!(cells[i], 0);
+                cells[i] = 0;
+            }
+        }
+        assert_eq!(cells.len(), body.grid.cells.len());
+        if let Some(cell) = cells.iter().zip(&body.grid.cells).position(|(a, b)| a != b) {
+            panic!(
+                "frame {frame}, structure {id}, cell {cell}: expected {}, got {}",
+                cells[cell], body.grid.cells[cell]
+            );
+        }
+        if body.alive < *initial {
+            damaged.push((*id, *initial - body.alive));
+        }
+    }
+    assert_eq!(
+        s.world.bodies.iter().filter(|b| !b.grid.fixed).count(),
+        bodies,
+        "frame {frame}"
+    );
+    damaged
+}
+
+#[derive(serde::Deserialize)]
+struct GridReplay {
+    seed: u64,
+    steps: Vec<Checkpoint>,
+    rays: Vec<[f32; 6]>,
+}
+
+#[test]
+fn cannon_damage_across_seeds() {
+    let scenarios: Vec<GridReplay> = serde_json::from_str(include_str!(
+        "../../tests/fixtures/cannon-grids-68b56e4.json"
+    ))
+    .unwrap();
+    assert_eq!(scenarios.len(), 2);
+    for GridReplay { seed, steps, rays } in scenarios {
+        let (mut s, mut fixed) = cannon_start(seed);
+        let mut frame = 0;
+        let mut fired = 0;
+        let mut first_difference = None;
+        let mut different_rays = 0;
+        let mut different_chips = 0;
+        assert_eq!(steps.len(), 7);
+        assert_eq!(rays.len(), 429);
+        for Checkpoint(next, bodies, chips, removed) in steps {
+            while frame < next {
+                s.tick();
+                s.tick();
+                s.present(1. / 60., 0.);
+                frame += 1;
+                if s.combat.fired == fired {
+                    continue;
+                }
+                let line = s.combat.lines.last().unwrap();
+                let ray = rays[fired as usize];
+                fired += 1;
+                assert_eq!(s.combat.fired, fired);
+                assert_eq!(
+                    line.b.y.abs() < 0.0001,
+                    ray[4].abs() < 0.0001,
+                    "seed {seed}, shot {fired} changed between a ground and an above-ground hit"
+                );
+                // Measure remaining trajectory drift independently of the
+                // strict cell and body comparisons below. See PARITY.md.
+                if line.a.distance(Vec3::from_slice(&ray)) >= 0.00001
+                    || line.b.distance(Vec3::from_slice(&ray[3..])) >= 0.0001
+                {
+                    first_difference.get_or_insert(fired);
+                    different_rays += 1;
+                }
+            }
+            check_grid_damage(&s, &mut fixed, frame, bodies, &removed);
+            let count = s
+                .world
+                .particles
+                .iter()
+                .filter(|p| p.kind == Kind::Chip)
+                .count();
+            if count != chips {
+                different_chips += 1;
+                eprintln!("seed {seed}, frame {frame}, chips {count}, reference {chips}");
+            }
+        }
+        assert_eq!(frame, 720);
+        assert_eq!(fired, 429);
+        eprintln!(
+            "seed {seed}, {different_rays} differing rays, first {first_difference:?}, {different_chips} differing chip counts"
+        );
+    }
+}
+
+#[test]
+fn cannon_replay() {
+    let trace: CannonReference =
+        serde_json::from_str(include_str!("../../tests/fixtures/cannon-68b56e4.json")).unwrap();
+    let (mut s, mut fixed) = cannon_start(41);
     let mut frame = 0;
-    for CannonFrame(next, x, z, shots, hits) in original().cannon {
+    let mut fired = 0;
+    let checkpoints = original().cannon;
+    assert_eq!(trace.checkpoints.len(), checkpoints.len());
+    assert_eq!(trace.arms.len(), checkpoints.len());
+    for (
+        (CannonFrame(next, x, z, shots, hits), Checkpoint(expected, bodies, chips, removed)),
+        arms,
+    ) in checkpoints
+        .into_iter()
+        .zip(trace.checkpoints)
+        .zip(trace.arms)
+    {
+        assert_eq!(next, expected);
         while frame < next {
             s.tick();
             s.tick();
             s.present(1. / 60., 0.);
             frame += 1;
-        }
-        assert!(
-            s.player.pos.distance(vec3(x, 0., z)) < 0.00001,
-            "sideways drift at frame {frame}"
-        );
-        assert_eq!(s.combat.fired, shots);
-        // Spread, animated muzzle position and the two random streams
-        // vary. Check the actual structures struck and report the totals
-        // separately. Do not equate these checks with voxel equality.
-        let mut damaged = vec![];
-        for &(id, initial) in &before {
-            let current = s.world.find(id).map_or(0, |i| s.world.bodies[i].alive);
-            if current < initial {
-                damaged.push((id, initial - current));
+            if s.combat.fired > fired {
+                let line = s.combat.lines.last().unwrap();
+                let ray = trace.rays[fired as usize];
+                fired += 1;
+                assert_eq!(s.combat.fired, fired);
+                assert!(
+                    line.a.distance(Vec3::from_slice(&ray)) < 0.00001,
+                    "shot {fired} muzzle {:?}",
+                    line.a
+                );
+                assert!(
+                    line.b.distance(Vec3::from_slice(&ray[3..])) < 0.0001,
+                    "shot {fired} endpoint {:?}",
+                    line.b
+                );
             }
         }
         assert!(
-            damaged.iter().map(|p| p.0).eq(hits.iter().map(|p| p.0)),
-            "frame {frame}: {damaged:?} vs {hits:?}"
+            s.player.pos.distance(vec3(x, 0., z)) < 0.00001,
+            "drift at frame {frame}"
         );
-        // Compare absolute errors before summing, so extra damage to
-        // one structure can't cancel missing damage on another.
-        let loss: usize = hits.iter().map(|p| p.1).sum();
-        let diff: usize = damaged
-            .iter()
-            .zip(&hits)
-            .map(|(a, b)| a.1.abs_diff(b.1))
-            .sum();
-        assert!(diff * 10 <= loss, "frame {frame}: {damaged:?} vs {hits:?}");
+        assert_eq!(s.combat.fired, shots);
+        let pose = s.sample();
+        for (side, &i) in s.level.arm_starts.iter().enumerate() {
+            let joints = [
+                pose.bone(i + 3).transform_point3(Vec3::Y * 0.21),
+                pose.bone(i + 8).transform_point3(Vec3::Y * 0.165),
+                pose.bone(i + 11).transform_point3(vec3(0., 0.045, -0.015)),
+            ];
+            for (joint, actual) in joints.into_iter().enumerate() {
+                let expected = arms[side * 3 + joint];
+                assert!(
+                    actual.distance(expected) < 0.00001,
+                    "frame {frame}, arm {side}, joint {joint}: expected {expected:?}, got {actual:?}"
+                );
+            }
+        }
+        let damaged = check_grid_damage(&s, &mut fixed, frame, bodies, &removed);
+        assert_eq!(damaged, hits, "frame {frame}");
+        assert_eq!(
+            s.world
+                .particles
+                .iter()
+                .filter(|p| p.kind == Kind::Chip)
+                .count(),
+            chips,
+            "frame {frame}"
+        );
     }
-    assert!(s.world.particles.iter().any(|p| p.kind == Kind::Chip));
+    assert_eq!(fired as usize, trace.rays.len());
+}
+
+#[test]
+fn impact_audio_uses_energy_distance_and_cooldown() {
+    let mut s = empty(41);
+    let w = &mut s.world;
+    w.listener = Vec3::ZERO;
+    w.impact_sound(Vec3::ZERO, 8999.);
+    w.impact_sound(Vec3::X * 90., 1e6);
+    assert!(w.sounds.is_empty());
+    w.impact_sound(Vec3::ZERO, 1e6);
+    assert_eq!(w.sounds, vec![("crash", 1.), ("crumble", 1.)]);
+    w.sounds.clear();
+    for _ in 0..4 {
+        w.step(1. / 60.);
+    }
+    w.impact_sound(Vec3::ZERO, 1e6);
+    assert!(w.sounds.is_empty());
+    w.step(1. / 60.);
+    w.impact_sound(Vec3::X * 72., 1e6);
+    assert_eq!(w.sounds.len(), 1);
+    assert_eq!(w.sounds[0].0, "crash-20");
+    assert!((w.sounds[0].1 - 0.28 / 0.68).abs() < 0.00001);
+    w.sounds.clear();
+    for _ in 0..5 {
+        w.step(1. / 60.);
+    }
+    w.impact_sound(Vec3::X * 45., 1e6);
+    assert_eq!(w.sounds[0].0, "crash-50");
+    assert_eq!(w.sounds[1].0, "crumble-50");
 }
 
 #[test]
@@ -395,5 +597,5 @@ fn charge_stays_attached_to_neighbor_and_detonates_when_cut_free() {
     }
     s.weapons(STEP);
     assert!(s.combat.charges.is_empty());
-    assert!(s.world.sounds.contains(&"explosion"));
+    assert!(s.world.sounds.contains(&("explosion", 1.)));
 }

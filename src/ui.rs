@@ -6,23 +6,23 @@ const PALE: u32 = 0xe8e4da;
 const WHITE: u32 = 0xffffff;
 const DARK: u32 = 0x0a0c0e;
 const HELP: &[&str] = &[
-    "*WASD* move    *SHIFT* sprint    *SPACE* jump",
-    "*SHIFT + W* run up walls and over rubble",
-    "*SPACE* catch an edge or boost up a wall",
-    "*W* up    *A / D* traverse    *S* drop",
-    "*C* hang from an edge / climb down",
-    "",
-    "*Mouse* look    *RMB* drag if unlocked",
-    "*LMB* fire    *Wheel* camera distance",
-    "*1/2/3* pistol / rifle / shotgun",
-    "*4/5* machine RPG / A-10 cannon",
-    "*6* charges    *LMB* plant    *F* detonate",
-    "*E* pick up / enter / exit vehicle",
-    "*M* audio    *ESC* pause and controls",
-    "",
-    "*W / S* drive    *A / D* steer    *SPACE* brake",
-    "*Aircraft*   *SPACE / CTRL* rise / descend",
-    "Motor pool south of the brick house",
+    "*WASD* move  *SHIFT* sprint  *SHIFT+W* climb walls",
+    "and rubble  *C* climb down / grab ledge  *S* drop",
+    "*A/D* traverse  *SPACE* jump / vault / climb up",
+    "*mouse* look (click to lock, *RMB* drag if",
+    "unlocked)  *LMB* shoot (∞ ammo)  *1/2/3/4/5*",
+    "pistol/rifle/shotgun/machine RPG/A-10 20mm  *M*",
+    "audio",
+    "*6* demolition charges (LMB plant)  *F* detonate in",
+    "sequence",
+    "*E* pick up / enter / exit vehicle  *wheel* camera",
+    "distance  *ESC* pause / settings",
+    "Driving  *W / S* accelerate / reverse  *A / D*",
+    "steer  *SPACE* brake",
+    "Aircraft  *SPACE / CTRL* rise / descend  *W/S*",
+    "forward / back  *A/D* yaw",
+    "Military motor pool beyond the brick house",
+    "south of spawn",
     "goal: blow everything up",
 ];
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -235,7 +235,7 @@ impl Hud {
             scale: (w / 800.).min(h / 580.).clamp(0.45, 1.),
         };
         {
-            c.round(12., 12., 366., 376., DARK, 0.73);
+            c.round(12., 12., 366., 376., DARK, 0.91);
             for (i, line) in HELP.iter().enumerate() {
                 let mut x = 25.;
                 for (j, part) in line.split('*').enumerate() {
@@ -266,24 +266,29 @@ impl Hud {
         } else {
             "∞ / ∞".into()
         };
-        let label = format!("{}  {ammo}", combat::NAMES[weapon]);
-        let box_width = (label.len() as f32 * 7.25 + 26.).max(266.);
+        let label = combat::NAMES[weapon];
+        let ammo_width = ammo.chars().count() as f32 * 7.225;
+        let text_width = (label.len() + 3) as f32 * 7.225 + ammo_width;
+        let box_width = (text_width + 26.).max(266.);
         let x = width - 12. - box_width;
-        c.round(x, 12., box_width, 91., DARK, 0.91);
+        c.round(x, 12., box_width, 88., DARK, 0.91);
+        c.label(width - 25. - text_width, 24., label, 12., GOLD);
+        c.label(width - 25. - ammo_width, 24., &ammo, 12., PALE);
+        let health = format!("HP {hp:.0}");
         c.label(
-            width - 25. - label.chars().count() as f32 * 7.225,
-            21.,
-            &label,
+            width - 25. - health.len() as f32 * 7.225,
+            44.,
+            &health,
             12.,
-            GOLD,
+            PALE,
         );
-        c.label(width - 69., 41., &format!("HP {hp:.0}"), 12., PALE);
         c.box_at(x + 13., 63., box_width - 26., 6., 0x333333, 1.);
         c.box_at(x + 13., 63., (box_width - 26.) * hp / 100., 6., hc, 1.);
+        let audio = if self.sound { "AUDIO ON" } else { "AUDIO OFF" };
         c.label(
-            width - 90.,
-            73.,
-            if self.sound { "AUDIO ON" } else { "AUDIO OFF" },
+            width - 25. - audio.len() as f32 * 7.225,
+            71.,
+            audio,
             12.,
             PALE,
         );
@@ -396,9 +401,12 @@ impl Hud {
             }
         }
         if sim.combat.marker > 0. {
-            let d = 8. + sim.combat.marker * 30.;
+            // The 26-pixel cross eases from 140% to 80% over 180 ms.
+            let remaining = (sim.combat.marker / 0.18).min(1.);
+            let scale = 0.8 + 0.6 * remaining.powf(1.7);
+            let d = 13. * std::f32::consts::FRAC_1_SQRT_2 * scale;
             for k in [-d, d] {
-                c.line((cx - d, cy + k), (cx + d, cy - k), 3., 0xff463c)
+                c.line((cx - d, cy + k), (cx + d, cy - k), 3. * scale, 0xff463c)
             }
         }
         if !sim.hint.is_empty() && !self.paused {

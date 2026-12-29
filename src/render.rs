@@ -65,6 +65,7 @@ struct Surface {
 }
 pub struct Renderer {
     output: RenderTargetHandle,
+    composite: usize,
     depth: w::TextureView,
     size: (u32, u32),
     quality: u8,
@@ -80,9 +81,9 @@ pub struct Renderer {
     belt_phase: FxHashMap<usize, [f32; 2]>,
 }
 // Two matrices, camera, options, one muzzle and four local lights.
-const FRAME_FLOATS: usize = 40 + 5 * 8;
+const FRAME_FLOATS: usize = 44 + 5 * 8;
 fn point_lights(sim: &Sim, frame: &mut [f32; FRAME_FLOATS]) {
-    let mut lights = frame[40..].as_chunks_mut::<8>().0.iter_mut();
+    let mut lights = frame[44..].as_chunks_mut::<8>().0.iter_mut();
     let write = |slot: &mut [f32], pos: Vec3, reach: f32, rgb: Vec3, peak: f32| {
         slot[..4].copy_from_slice(&pos.extend(reach).to_array());
         slot[4..].copy_from_slice(&rgb.extend(peak).to_array());
@@ -164,6 +165,7 @@ fn transform(pos: Vec3, q: Quat, size: Vec3) -> Mat4 {
 }
 impl Renderer {
     pub fn new(rc: &mut dyn RenderContext, level: &Level, quality: u8) -> Self {
+        let composite = rc.load_shader_with_uniforms(include_str!("composite.wgsl"), &[]);
         let output = rc.create_smooth_render_target(1, 1);
         let gpu = rc.gpu_target(&output).expect("Volta mesh device");
         let device = gpu.device;
@@ -234,6 +236,7 @@ impl Renderer {
             .collect();
         Self {
             output,
+            composite,
             depth,
             size: (1, 1),
             quality,
@@ -267,9 +270,8 @@ impl Renderer {
             });
             let dirty = std::mem::take(&mut b.dirty);
             for key in dirty {
-                let pair = meshing::chunk(b, &sim.world.palette, key).map(|m| {
-                    (!m.indices.is_empty()).then(|| upload(&self.pass.device, &m))
-                });
+                let pair = meshing::chunk(b, &sim.world.palette, key)
+                    .map(|m| (!m.indices.is_empty()).then(|| upload(&self.pass.device, &m)));
                 if pair.iter().all(Option::is_none) {
                     entry.chunks.remove(&key);
                 } else {
@@ -284,7 +286,7 @@ impl Renderer {
         let scale = match self.quality {
             0 => dpi.min(2.),
             1 => dpi.min(1.5),
-            _ => dpi.min(1.) * 0.8,
+            _ => dpi.min(1.),
         };
         let (w, h) = (
             (width * scale).round().max(1.) as u32,
@@ -325,11 +327,9 @@ impl Renderer {
         let mut frame = [0.; FRAME_FLOATS];
         frame[..16].copy_from_slice(&view.to_cols_array());
         frame[16..32].copy_from_slice(&sun.to_cols_array());
-        let hurt = (sim.player.hurt * 4.).max(if sim.player.hp < 30. {
-            0.75 + 0.2 * (sim.time * 7.).sin()
-        } else {
-            0.
-        });
+        if sim.player.hp < 30. {
+            frame[40] = 0.75 - 0.2 * (sim.time * std::f32::consts::TAU / 0.9).cos();
+        }
         frame[32..40].copy_from_slice(&[
             eye.x,
             eye.y,
@@ -337,7 +337,7 @@ impl Renderer {
             h as f32,
             (self.quality < 2) as u8 as f32,
             1. / SHADOW[self.quality as usize] as f32,
-            hurt,
+            (sim.player.hurt * 4.).max(0.),
             aspect,
         ]);
         point_lights(sim, &mut frame);
@@ -556,7 +556,11 @@ impl Renderer {
                 );
             }
         }
-        let facing = Quat::from_rotation_arc(Vec3::Z, -cam.dir);
+        let facing = Quat::from_mat3(&Mat3::from_cols(
+            cam.dir.cross(Vec3::Y).normalize(),
+            cam.dir.cross(Vec3::Y).cross(cam.dir).normalize(),
+            -cam.dir,
+        ));
         let mut batches: [Vec<[f32; 19]>; 5] = Default::default();
         for p in &sim.world.particles {
             let t = p.age / p.life;
@@ -571,14 +575,15 @@ impl Renderer {
                     ),
                     (p.life - p.age) / 1.2,
                 ),
-                Kind::Flame | Kind::Spark => (1, facing, 1. - t),
-                Kind::Smoke => (2, facing, (1. + t * 2.) * (1. - t)),
-                Kind::Dust => (3, facing, 1. - t),
-                Kind::Scorch => (
-                    4,
-                    Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2),
-                    1. - t,
-                ),
+                Kind::Flame | Kind::Spark | Kind::Smoke | Kind::Dust => {
+                    let batch = match p.kind {
+                        Kind::Smoke => 2,
+                        Kind::Dust => 3,
+                        _ => 1,
+                    };
+                    (batch, facing * Quat::from_rotation_z(p.rotation.z), 1.)
+                }
+                Kind::Scorch => (4, Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), 1.),
                 Kind::Flash => {
                     scene.shape(
                         s.ball,
@@ -591,7 +596,17 @@ impl Renderer {
                 Kind::Light => continue,
             };
             let size = p.size * if i == 0 { scale.min(1.) } else { scale };
-            batches[i].push(instance(transform(p.pos, q, Vec3::splat(size)), p.color));
+            let mut data = instance(transform(p.pos, q, Vec3::splat(size)), p.color);
+            // The affine transform's unused bottom-left element carries
+            // per-sprite opacity without changing Volta's instance stride.
+            if i != 0 {
+                data[3] = if i == 4 {
+                    0.68 * (1. - t)
+                } else {
+                    p.alpha * (t * 8.).min(1.) * (1. - t) * (1. - t * 0.35)
+                };
+            }
+            batches[i].push(data);
         }
         for (i, batch) in batches.iter().enumerate() {
             if batch.is_empty() {
@@ -605,11 +620,22 @@ impl Renderer {
                 &self.effects[i],
                 batch.len() as u32,
                 Mat4::IDENTITY,
-                Vec3::ONE.extend([1., 0.85, 0.26, 0.36, 0.68][i]),
-                [0., (i != 0) as u8 as f32, (i != 0) as u8 as f32],
+                Vec3::ONE.extend(f32::from(i == 0)),
+                [0., f32::from(i != 0), [0., 1., 2., 2., 1.][i]],
             );
         }
-        draws.sort_by_key(|d| d.transparent);
+        // Keep the original mesh order for panes sharing a grid origin.
+        // Glass on separate grids and faded walls blend back to front.
+        draws.sort_by(|a, b| {
+            let depth = |d: &mesh::Draw<'_>| (Vec3::from_slice(&d.object[12..]) - eye).dot(cam.dir);
+            a.transparent.cmp(&b.transparent).then_with(|| {
+                if a.transparent {
+                    depth(b).total_cmp(&depth(a))
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+        });
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         self.pass.render(
             gpu.queue,
@@ -620,6 +646,7 @@ impl Renderer {
             &draws,
         );
         gpu.queue.submit([encoder.finish()]);
+        rc.set_shader(Some(self.composite));
         TextureRegion::from_handle(self.output.texture).draw_wh(
             0.,
             0.,
@@ -628,6 +655,7 @@ impl Renderer {
             Color::from_hex(0xffffff),
             rc,
         );
+        rc.set_shader(None);
     }
 }
 struct Scene<'a, 'b> {

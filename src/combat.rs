@@ -12,7 +12,7 @@ pub const NAMES: [&str; 6] = [
     "DEMOLITION CHARGES",
 ];
 const SOUNDS: [&str; 6] = ["pistol", "rifle", "shotgun", "rpg", "cannon", "pickup"];
-const ROF: [f64; 6] = [0.16, 0.09, 0.55, 0.075, 0.028, 0.22];
+pub const ROF: [f64; 6] = [0.16, 0.09, 0.55, 0.075, 0.028, 0.22];
 const DAMAGE: [f32; 6] = [22., 14., 9., 250., 110., 0.];
 const RPG: Blast = Blast {
     radius: 2.5,
@@ -111,6 +111,8 @@ pub struct Loose {
     pub body: rigid::Rigid,
     pub pieces: Vec<(usize, Mat4)>,
     rest: u8,
+    floor_cooldown: f64,
+    structure_cooldown: f64,
 }
 impl Loose {
     fn sever(actor: usize, a: &Actor, j: usize, part: &Part, dir: Vec3, force: f32) -> Self {
@@ -127,6 +129,8 @@ impl Loose {
             body,
             pieces: vec![(j, Mat4::from_translation(-part.center))],
             rest: 0,
+            floor_cooldown: 0.,
+            structure_cooldown: 0.,
         }
     }
     fn topple(actor: usize, a: &Actor, spec: &ActorSpec, dir: Vec3, force: f32) -> Self {
@@ -164,18 +168,34 @@ impl Loose {
             body,
             pieces,
             rest: 0,
+            floor_cooldown: 0.,
+            structure_cooldown: 0.,
         }
     }
-    fn update(&mut self, world: &World, dt: f64) {
-        let b = &mut self.body;
-        if self.rest >= 18 && b.pos.y <= b.half.length() + 0.01 {
+    fn activate(mut self, world: &mut World, hit: Vec3) -> Self {
+        // The original runs the generic chunk launch before overriding its
+        // velocity and spin for a character. Keep that part of the seed stream.
+        if self.body.pos.as_vec3().distance_squared(hit) <= 1e-6 {
+            world.rng.unit();
+            world.rng.unit();
+        }
+        for _ in 0..6 {
+            world.rng.unit();
+        }
+        self.rest = 0;
+        self
+    }
+    pub(crate) fn settled(&self) -> bool {
+        self.rest >= 18
+    }
+    pub(crate) fn wake(&mut self) {
+        self.rest = 0;
+    }
+    fn settle(&mut self, dt: f64) {
+        if self.settled() {
             return;
         }
-        b.integrate(dt);
-        for _ in 0..4 {
-            b.collide_world(world, dt);
-            b.floor(0., dt);
-        }
+        let b = &mut self.body;
         if b.supported {
             if b.vel.length() < 1.4 {
                 b.vel *= (-3. * dt).exp();
@@ -185,7 +205,11 @@ impl Loose {
             }
         }
         if b.supported && b.vel.length() <= 0.11 && b.spin.length() <= 0.1 {
-            self.rest = self.rest.saturating_add(1);
+            self.rest += 1;
+            if self.rest == 18 {
+                b.vel = Default::default();
+                b.spin = Default::default();
+            }
         } else {
             self.rest = 0;
         }
@@ -345,7 +369,7 @@ impl Sim {
             self.message(format!("+{amount:.0} HEALTH"));
         }
         self.combat.packs[i].respawn = 12.;
-        self.world.sounds.push("pickup");
+        self.world.sound("pickup");
     }
     fn trace(&self, o: Vec3, d: Vec3, far: f32) -> Target {
         let surface = self.ray(o, d, far, 0);
@@ -487,7 +511,7 @@ impl Sim {
                     pos: p,
                     out: h.normal,
                 });
-                self.world.sounds.push("pickup");
+                self.world.sound("pickup");
             } else {
                 self.message("NO SURFACE IN REACH")
             }
@@ -511,7 +535,7 @@ impl Sim {
             + (self.world.rng.unit() - 0.5) * [0.014, 0.011, 0.032, 0.05, 0.009][w])
             .clamp(-0.14, 0.14);
         self.combat.fired += 1;
-        self.world.sounds.push(SOUNDS[w]);
+        self.world.sound(SOUNDS[w]);
         let dir = if w == 3 {
             trajectory(aim - start)
         } else {
@@ -519,12 +543,19 @@ impl Sim {
         };
         self.combat.flash = Some((start + dir * 0.4, 0.05));
         for _ in 0..3 {
-            let r = &mut self.world.visual;
+            let r = &mut self.world.rng;
+            let scale = r.range(0.65, 1.1);
             let p = start + dir * r.range(0.35, 0.65);
             let v = vec3(r.range(-0.6, 0.6), r.range(-0.4, 0.8), r.range(-0.6, 0.6));
             let life = r.range(0.06, 0.11);
-            self.world
-                .particle(Kind::Flash, p, v, vec3(255., 196., 106.) / 255., 0.28, life);
+            self.world.particle(
+                Kind::Flash,
+                p,
+                v,
+                vec3(255., 196., 106.) / 255.,
+                0.28 * scale,
+                life,
+            );
         }
         if w == 3 {
             if self.combat.shots.iter().filter(|s| s.rocket).count() >= 48 {
@@ -579,17 +610,19 @@ impl Sim {
                     vec3(255., 217., 160.)
                 } / 255.;
                 for _ in 0..6 {
-                    let r = &mut self.world.visual;
+                    let r = &mut self.world.rng;
+                    let scale = r.range(0.7, 1.35);
                     let vel = vec3(r.range(-2., 2.), r.range(0., 2.5), r.range(-2., 2.))
                         .normalize_or_zero()
                         * r.range(2., 5.);
                     let life = r.range(0.25, 0.45);
-                    self.world.particle(Kind::Flash, p, vel, color, 0.15, life);
+                    self.world
+                        .particle(Kind::Flash, p, vel, color, 0.15 * scale, life);
                 }
             }
             if let Some((actor, part)) = t.actor {
                 self.combat.marker = 0.18;
-                self.world.sounds.push("hit");
+                self.world.sound("hit");
                 self.damage_actor(
                     actor,
                     Some(part),
@@ -613,7 +646,7 @@ impl Sim {
                     (0., 0., 0., 0, 0.),
                     (0.8, 0.24, 1.3, 30, 300.),
                 ][w];
-                if self.world.bore(
+                let mut removed = self.world.bore_count(
                     hit.body,
                     p,
                     dir,
@@ -624,11 +657,16 @@ impl Sim {
                         max,
                         impulse,
                     },
-                ) {
-                    self.world.puff(Kind::Dust, p, 2, 0.6);
-                }
+                );
                 if w == 4 {
-                    self.world.blast(p + dir * 0.12, BURST, false);
+                    removed += self.world.blast(p + dir * 0.12, BURST, false);
+                    for _ in 0..2 {
+                        let size = self.world.rng.range(0.35, 0.6);
+                        self.world.puff(Kind::Flame, p, 1, size);
+                    }
+                }
+                if removed > 0 {
+                    self.world.bullet_dust(p, removed)
                 }
             }
         }
@@ -716,19 +754,19 @@ impl Sim {
             };
             self.combat
                 .loose
-                .push(Loose::sever(i, a, j, piece, direction, force));
+                .push(Loose::sever(i, a, j, piece, direction, force).activate(&mut self.world, p));
             a.parts[j] = 0.;
         }
         if a.hp <= 0. {
             self.combat
                 .loose
-                .push(Loose::topple(i, a, spec, direction, force));
+                .push(Loose::topple(i, a, spec, direction, force).activate(&mut self.world, p));
             if dummy {
                 a.respawn = 8.;
             } else {
                 self.combat.kills += 1;
                 if part.is_some() {
-                    self.world.sounds.push("kill");
+                    self.world.sound("kill");
                     self.combat.packs.push(Pickup::new(PickupSpec {
                         pos: a.pos,
                         kind: PickupKind::Health,
@@ -820,7 +858,7 @@ impl Sim {
                 if s.trail <= 0. {
                     s.trail = 0.03;
                     self.world.puff(Kind::Smoke, s.pos, 1, 0.35);
-                    if self.world.visual.chance(0.6) {
+                    if self.world.rng.chance(0.6) {
                         self.world.puff(Kind::Flame, s.pos, 1, 0.32)
                     }
                 }
@@ -938,8 +976,77 @@ impl Sim {
             a.pos = pos;
             a.vel = vec3(vel.x * drag, vel.y, vel.z * drag);
         }
-        for l in &mut self.combat.loose {
-            l.update(&self.world, if dt == STEP { rigid::DT } else { dt as f64 });
+    }
+    pub fn loose_bodies(&mut self, dt: f32) {
+        let dt = if dt == STEP { rigid::DT } else { dt as f64 };
+        let loose = &mut self.combat.loose;
+        let mut events = vec![];
+        for l in loose.iter_mut() {
+            l.floor_cooldown -= dt;
+            l.structure_cooldown -= dt;
+            if !l.settled() {
+                let start = l.body.pos;
+                l.body.integrate(dt);
+                l.body.sweep_world(&self.world, start);
+            }
+        }
+        let mut pairs = vec![];
+        for iteration in 0..4 {
+            for l in loose.iter_mut() {
+                if l.settled() {
+                    continue;
+                }
+                if let Some(hit) = l.body.collide_world(&self.world, dt)
+                    && l.structure_cooldown <= 0.
+                {
+                    events.push(hit);
+                    l.structure_cooldown = 0.24;
+                }
+                if let Some((point, speed)) = l.body.floor(0., dt)
+                    && l.floor_cooldown <= 0.
+                {
+                    self.world
+                        .debris_dust(point, (0.32 + speed * 0.08).min(1.2));
+                    l.floor_cooldown = 0.22;
+                }
+            }
+            if iteration == 0 || iteration == 3 {
+                for i in 1..loose.len() {
+                    let (a, b) = loose.split_at_mut(i);
+                    for (j, l) in a.iter_mut().enumerate() {
+                        if (!l.settled() || !b[0].settled())
+                            && l.body.collide_pair(&mut b[0].body, dt)
+                        {
+                            l.wake();
+                            b[0].wake();
+                            pairs.push((j, i));
+                        }
+                    }
+                }
+            } else {
+                for &(j, i) in &pairs {
+                    let (a, b) = loose.split_at_mut(i);
+                    a[j].body.collide_pair(&mut b[0].body, dt);
+                }
+            }
+        }
+        for (id, point, normal, strength) in events {
+            let power = (strength * 0.13).min(1.2);
+            self.world.bore(
+                id,
+                point,
+                normal,
+                Tool {
+                    power: 0.18 + power * 0.35,
+                    radius: 0.08 + power * 0.1,
+                    length: 0.3,
+                    max: 6,
+                    impulse: 0.,
+                },
+            );
+        }
+        for l in loose {
+            l.settle(dt);
         }
     }
 }

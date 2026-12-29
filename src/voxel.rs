@@ -1,9 +1,9 @@
 //! Body-local lattices use the original X, Z, Y storage order. A grid's
 //! origin stays at its corner even when edits move its centre of mass.
+use crate::random::Random;
 use crate::*;
 use level::{Blast, Grid};
 use rustc_hash::{FxHashMap, FxHashSet};
-use volta::GameRng;
 
 pub const HARD: [f32; 12] = [
     0., 0.03, 0.02, 0.2, 0.18, 0.46, 0.6, 0.84, 0.94, 0.68, 0.26, 0.14,
@@ -15,7 +15,7 @@ pub const BOND: [f32; 12] = [
     0., 52000., 16000., 150000., 110000., 380000., 520000., 2400000., 3500000., 900000., 120000.,
     70000.,
 ];
-const BURN: [f32; 12] = [0., 0., 1., 0.8, 0., 0., 0., 0., 0., 0., 0.55, 0.];
+pub const BURN: [f32; 12] = [0., 0., 1., 0.8, 0., 0., 0., 0., 0., 0., 0.55, 0.];
 pub const DIRS: [IVec3; 6] = [
     IVec3::X,
     IVec3::NEG_X,
@@ -76,6 +76,11 @@ pub struct Tool {
     pub max: usize,
     pub impulse: f32,
 }
+pub struct Collider {
+    pub center: Vec3,
+    pub half: Vec3,
+    pub added: bool,
+}
 pub struct Body {
     pub grid: Grid,
     pub alive: usize,
@@ -91,12 +96,17 @@ pub struct Body {
     pub revision: u64,
     pub dirty: FxHashSet<IVec3>,
     pub points: Vec<Vec3>,
+    pub boxes: Vec<Collider>,
+    box_slots: Vec<usize>,
     pub fuse: f32,
     pub strike: f32,
+    pub fracture_cooldown: f32,
     pub last_energy: f32,
     pub last_crush: Option<u64>,
     pub support_force: f32,
     pub check: f32,
+    integrity_delay: f32,
+    removed: Option<(IVec3, IVec3)>,
     local_bounds: (Vec3, Vec3),
     pub prev_origin: Vec3,
     pub prev_rot: Quat,
@@ -125,12 +135,17 @@ impl Body {
             revision: 1,
             dirty: Default::default(),
             points: Vec::new(),
+            boxes: Vec::new(),
+            box_slots: Vec::new(),
             fuse: f32::INFINITY,
             strike: 0.,
+            fracture_cooldown: 0.,
             last_energy: 0.,
             last_crush: None,
             support_force: 0.,
             check: f32::INFINITY,
+            integrity_delay: f32::INFINITY,
+            removed: None,
             bounds: Default::default(),
             local_bounds: Default::default(),
             design: vec![],
@@ -254,13 +269,99 @@ impl Body {
             }
         }
     }
+    fn damage_cell(&mut self, i: usize, damage: u8) {
+        let end = damage.min(254);
+        if end <= self.damage[i] {
+            return;
+        }
+        let c = self.cell(i);
+        if self.grid.loads
+            && DIRS.into_iter().any(|d| {
+                let p = c + d;
+                p / 4 != c / 4
+                    && self
+                        .index(p)
+                        .is_some_and(|j| self.grid.cells[j] != 0 && self.damage[j] < end)
+            })
+        {
+            self.integrity_delay = self.integrity_delay.min(0.08);
+        }
+        self.damage[i] = end;
+    }
     pub fn remove(&mut self, i: usize) {
         if self.grid.cells[i] != 0 {
             self.mark(i);
+            let p = self.cell(i);
+            let (lo, hi) = self.removed.get_or_insert((p, p));
+            *lo = lo.min(p);
+            *hi = hi.max(p);
             self.grid.cells[i] = 0;
             self.tint[i] = 0;
             self.damage[i] = 0;
             self.alive -= 1;
+        }
+    }
+    // Match the authored static collider partition. Faces within each
+    // 8-cell chunk grow in X, Z, then Y, including across material seams.
+    fn rebuild_boxes(&mut self) {
+        self.boxes.clear();
+        let scale = self.grid.step * 0.5;
+        let dims = (self.grid.size + 7) / 8;
+        let mut used = [false; 512];
+        let initial = self.box_slots.is_empty();
+        for cy in 0..dims.y {
+            for cz in 0..dims.z {
+                for cx in 0..dims.x {
+                    let chunk = ((cy * dims.z + cz) * dims.x + cx) as usize;
+                    let start = self.boxes.len();
+                    let base = ivec3(cx, cy, cz) * 8;
+                    let end = (self.grid.size - base).min(IVec3::splat(8));
+                    used.fill(false);
+                    let index = |x: i32, y: i32, z: i32| ((y * 8 + z) * 8 + x) as usize;
+                    for y in 0..end.y {
+                        for z in 0..end.z {
+                            for x in 0..end.x {
+                                let open = |x, y, z| {
+                                    !used[index(x, y, z)] && self.get(base + ivec3(x, y, z)) != 0
+                                };
+                                if !open(x, y, z) {
+                                    continue;
+                                }
+                                let mut xe = x + 1;
+                                while xe < end.x && open(xe, y, z) {
+                                    xe += 1;
+                                }
+                                let mut ze = z + 1;
+                                while ze < end.z && (x..xe).all(|u| open(u, y, ze)) {
+                                    ze += 1;
+                                }
+                                let mut ye = y + 1;
+                                while ye < end.y && (z..ze).all(|w| (x..xe).all(|u| open(u, ye, w)))
+                                {
+                                    ye += 1;
+                                }
+                                for v in y..ye {
+                                    for w in z..ze {
+                                        used[index(x, v, w)..index(xe, v, w)].fill(true);
+                                    }
+                                }
+                                let lo = base + ivec3(x, y, z);
+                                let hi = base + ivec3(xe, ye, ze);
+                                let added =
+                                    !initial && self.boxes.len() - start >= self.box_slots[chunk];
+                                self.boxes.push(Collider {
+                                    center: (lo + hi).as_vec3() * scale,
+                                    half: (hi - lo).as_vec3() * scale,
+                                    added,
+                                });
+                            }
+                        }
+                    }
+                    if initial {
+                        self.box_slots.push(self.boxes.len() - start);
+                    }
+                }
+            }
         }
     }
     pub fn rebuild(&mut self, pal: &Palette) {
@@ -268,6 +369,15 @@ impl Body {
         self.mass = 0.;
         self.com = Vec3::ZERO;
         self.points.clear();
+        if self.grid.fixed {
+            self.rebuild_boxes();
+        }
+        let dims = self.grid.size + 1;
+        let mut masks = if self.grid.fixed {
+            Vec::new()
+        } else {
+            vec![0u8; dims.element_product() as usize]
+        };
         let s = self.grid.step;
         let mut lo = self.grid.size;
         let mut hi = IVec3::ZERO;
@@ -279,7 +389,11 @@ impl Body {
             }
             self.alive += 1;
             let kind = pal[c as usize][0] as usize;
-            types[kind] += 1;
+            // The material fallback samples up to roughly 512 cells
+            // in storage order, including the empty space between solids.
+            if i.is_multiple_of((self.grid.cells.len() / 512).max(1)) {
+                types[kind] += 1;
+            }
             let m = DENSITY[kind] * s.powi(3);
             self.mass += m;
             let p = self.mid(i);
@@ -301,17 +415,14 @@ impl Body {
                         if open & mask == 0 {
                             continue;
                         }
-                        let offset = vec3(
-                            1. - 2. * (k & 1) as f32,
-                            1. - 2. * ((k >> 1) & 1) as f32,
-                            1. - 2. * ((k >> 2) & 1) as f32,
-                        );
-                        self.points.push(p + offset * s * 0.5);
+                        let corner = cell + IVec3::ONE - ivec3(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+                        let at = (corner.z * dims.y + corner.y) * dims.x + corner.x;
+                        masks[at as usize] |= open & mask;
                     }
                 }
             }
         }
-        self.material = (0..12).max_by_key(|&i| types[i]).unwrap();
+        self.material = (1..12).rev().max_by_key(|&i| types[i]).unwrap();
         self.com /= self.mass.max(0.001);
         if !self.grid.fixed && self.alive > 0 {
             let m = moment - tensor(self.com, self.mass);
@@ -320,26 +431,21 @@ impl Body {
             } else {
                 self.inertia = Mat3::IDENTITY / (self.mass * s * s).max(0.0001)
             }
-            let mut corners = FxHashSet::default();
-            self.points
-                .retain(|p| corners.insert((*p / s).round().as_ivec3()));
-            if self.points.len() > 960 {
-                let n = self.points.len();
-                for i in 0..960 {
-                    self.points[i] = self.points[i * n / 960]
+            // Keep corners first, then edges, then flat faces. Blast impulses
+            // and collision patches both sample this ordered surface.
+            let mut classes: [Vec<i32>; 3] = Default::default();
+            for (i, mask) in masks.into_iter().enumerate() {
+                if mask != 0 {
+                    classes[mask.count_ones().min(3) as usize - 1].push(i as i32);
                 }
-                self.points.truncate(960);
-                for k in 0..8 {
-                    let v = ivec3(k & 1, (k >> 1) & 1, (k >> 2) & 1);
-                    let p = lo + (hi - lo) * v;
-                    let inside = p - v;
-                    if self.get(inside) != 0 {
-                        // Include the centres of the feet. A corner on a grid
-                        // boundary can round to the empty cell beside a post.
-                        let mut foot = (inside.as_vec3() + 0.5) * s;
-                        foot.y = p.y as f32 * s;
-                        self.points.push(foot)
-                    }
+            }
+            for class in classes.iter().rev() {
+                let count = class.len().min(960 - self.points.len());
+                for j in 0..count {
+                    let i = class[j * class.len() / count];
+                    self.points.push(
+                        ivec3(i % dims.x, i / dims.x % dims.y, i / (dims.x * dims.y)).as_vec3() * s,
+                    );
                 }
             }
         }
@@ -371,6 +477,8 @@ fn tensor(p: Vec3, m: f32) -> Mat3 {
 }
 
 pub struct Fire {
+    pub age: f32,
+    pub spread: f32,
     pub id: usize,
     pub cell: usize,
     pub life: f32,
@@ -389,11 +497,32 @@ pub enum Kind {
 }
 #[derive(Clone, Copy)]
 enum BreakSource {
-    Fracture { origin: Vec3, speed: f32 },
-    Round { dir: Vec3, speed: f32 },
-    Explosion { center: Vec3, radius: f32 },
+    Shatter,
+    Stress,
+    Island,
+    Pressure {
+        dir: Vec3,
+        velocity: Vec3,
+    },
+    Fracture {
+        origin: Vec3,
+        speed: f32,
+    },
+    Round {
+        dir: Vec3,
+        speed: f32,
+    },
+    Explosion {
+        center: Vec3,
+        radius: f32,
+        speed: f32,
+    },
 }
 pub struct Particle {
+    pub alpha: f32,
+    pub drag: f32,
+    pub growth: f32,
+    pub lift: f32,
     pub rotation: Vec3,
     pub spin: Vec3,
     pub kind: Kind,
@@ -475,18 +604,59 @@ impl Particle {
 }
 
 pub struct World {
+    dust_left: usize,
+    pub fire_clock: f32,
     pub bodies: Vec<Body>,
     pub palette: Palette,
-    pub rng: GameRng,
-    pub visual: GameRng,
+    pub rng: Random,
     pub particles: Vec<Particle>,
     pub fires: Vec<Fire>,
-    pub sounds: Vec<&'static str>,
+    pub sounds: Vec<(&'static str, f32)>,
+    pub listener: Vec3,
+    glass_delay: f32,
+    crash_delay: f32,
     pub pending: Vec<(Vec3, Blast)>,
     pub next_id: usize,
-    pub warm: FxHashMap<(usize, usize, usize), f32>,
+    pub warm: physics::WarmCache,
 }
 impl World {
+    pub fn sound(&mut self, key: &'static str) {
+        self.sounds.push((key, 1.));
+    }
+    pub fn impact_sound(&mut self, point: Vec3, energy: f32) {
+        if self.crash_delay > 0. || energy < 9000. {
+            return;
+        }
+        let level = (energy / 1e6).cbrt() * (1. - self.listener.distance(point) / 90.).max(0.);
+        if level < 0.06 {
+            return;
+        }
+        self.crash_delay = 0.07;
+        // Volta preloads immutable clips. Select the nearest envelope and
+        // filter sweep, then apply the exact gain for the listener.
+        const CRASH: [&str; 10] = [
+            "crash-10", "crash-20", "crash-30", "crash-40", "crash-50", "crash-60", "crash-70",
+            "crash-80", "crash-90", "crash",
+        ];
+        const CRUMBLE: [&str; 8] = [
+            "crumble-30",
+            "crumble-40",
+            "crumble-50",
+            "crumble-60",
+            "crumble-70",
+            "crumble-80",
+            "crumble-90",
+            "crumble",
+        ];
+        let gain = level.min(1.);
+        let band = (gain * 10.).round() as usize;
+        self.sounds
+            .push((CRASH[band - 1], (0.18 + gain * 0.5) / 0.68));
+        if level > 0.25 {
+            self.sounds
+                .push((CRUMBLE[band - 3], (0.12 + gain * 0.25) / 0.37));
+        }
+    }
     pub fn new(level: &mut level::Level, seed: u64) -> Self {
         let palette = std::mem::take(&mut level.palette);
         let bodies: Vec<_> = level
@@ -496,13 +666,17 @@ impl World {
             .collect();
         let next_id = bodies.iter().map(|b| b.grid.id).max().unwrap_or(0) + 1;
         let mut world = Self {
+            dust_left: 0,
+            fire_clock: 0.,
             bodies,
             palette,
-            rng: GameRng::new(seed, 1),
-            visual: GameRng::new(seed, 2),
+            rng: Random::new(seed),
             particles: vec![],
             fires: vec![],
             sounds: vec![],
+            listener: Vec3::ZERO,
+            glass_delay: 0.,
+            crash_delay: 0.,
             pending: vec![],
             next_id,
             warm: Default::default(),
@@ -565,38 +739,8 @@ impl World {
         life: f32,
     ) {
         if self.particles.len() < 7400 {
-            self.particles.push(Particle {
-                rotation: Vec3::ZERO,
-                spin: Vec3::ZERO,
-                kind,
-                pos,
-                vel,
-                color,
-                size,
-                life,
-                age: 0.,
-            })
-        }
-    }
-    pub fn puff(&mut self, kind: Kind, p: Vec3, n: usize, size: f32) {
-        for _ in 0..n {
-            let r = &mut self.visual;
-            let mut v = vec3(r.range(-1., 1.), r.range(0.2, 1.8), r.range(-1., 1.));
-            let (c, t, s) = match kind {
-                Kind::Flame => (
-                    vec3(1., r.range(0.22, 0.77), 0.055),
-                    r.range(0.18, 0.6),
-                    0.5,
-                ),
-                Kind::Spark => {
-                    v *= 6.;
-                    (vec3(1., 0.72, 0.18), r.range(0.09, 0.36), 0.08)
-                }
-                Kind::Dust => (vec3(0.53, 0.46, 0.38), r.range(0.7, 2.3), 0.76),
-                _ => (Vec3::splat(r.range(0.15, 0.39)), r.range(1.2, 3.2), 0.65),
-            };
-            let w = r.range(0.5, 1.3) * size * s;
-            self.particle(kind, p, v * size.sqrt(), c, w, t);
+            self.particles
+                .push(Particle::new(kind, pos, vel, color, size, life));
         }
     }
     pub fn break_cells(
@@ -608,6 +752,9 @@ impl World {
         budget: usize,
     ) {
         self.fracture_cells(bi, victims, BreakSource::Fracture { origin, speed }, budget);
+    }
+    pub(crate) fn shatter_body(&mut self, bi: usize, cells: Vec<usize>) {
+        self.fracture_cells(bi, cells, BreakSource::Shatter, 400);
     }
     fn fracture_cells(
         &mut self,
@@ -630,8 +777,14 @@ impl World {
         // those holes then has its own bounded flood, even across a frame.
         let direct = victims.len();
         let mut shards = FxHashSet::default();
-        if !glass.is_empty() {
-            self.sounds.push("glass");
+        if !glass.is_empty()
+            && !matches!(
+                source,
+                BreakSource::Island | BreakSource::Stress | BreakSource::Shatter
+            )
+        {
+            let point = b.pos(glass[0]);
+            let count = glass.len();
             let mut seen: FxHashSet<_> = glass.iter().copied().collect();
             let mut stack = vec![];
             for removed in glass {
@@ -677,6 +830,16 @@ impl World {
                     shards.extend((first..victims.len()).step_by(every));
                 }
             }
+            if self.glass_delay <= 0. {
+                let count = (victims.len() - direct).max(count);
+                let level = (0.25 + count as f32 * 0.08).min(1.)
+                    * (1. - point.distance(self.listener) / 70.).max(0.15);
+                const GLASS: [&str; 4] = ["glass-25", "glass-50", "glass-75", "glass"];
+                let band = (level * 4.).round().max(1.) as usize;
+                self.sounds
+                    .push((GLASS[band - 1], (0.08 + level.max(0.1) * 0.16) / 0.24));
+                self.glass_delay = 0.045;
+            }
         }
         let mut left = budget;
         for (k, i) in victims.into_iter().enumerate() {
@@ -684,17 +847,20 @@ impl World {
                 continue;
             }
             let pane = k >= direct;
-            let r = &mut self.visual;
+            let r = &mut self.rng;
             let emit = if pane {
                 shards.contains(&k)
             } else {
                 left > 0
                     && match source {
-                        BreakSource::Round { .. } => true,
+                        BreakSource::Island
+                        | BreakSource::Stress
+                        | BreakSource::Round { .. }
+                        | BreakSource::Pressure { .. } => true,
                         BreakSource::Explosion { .. } => {
                             direct < 20 || r.unit() < 45. / direct as f32
                         }
-                        BreakSource::Fracture { .. } => {
+                        BreakSource::Shatter | BreakSource::Fracture { .. } => {
                             k.is_multiple_of((direct / budget.max(1)).max(1))
                         }
                     }
@@ -705,7 +871,9 @@ impl World {
                 let p = b.pos(i);
                 let base = b.vel + b.spin.cross(p - b.center());
                 let (vel, scale, pieces) = if pane {
-                    let nudge = if let BreakSource::Round { dir, .. } = source {
+                    let nudge = if let BreakSource::Round { dir, .. }
+                    | BreakSource::Pressure { dir, .. } = source
+                    {
                         dir * vec3(r.range(1.5, 3.5), r.range(1.5, 3.5), r.range(1.5, 3.5))
                     } else {
                         Vec3::ZERO
@@ -718,16 +886,34 @@ impl World {
                 } else {
                     left -= 1;
                     match source {
+                        BreakSource::Island => (Vec3::ZERO, 1., 1),
+                        BreakSource::Shatter => (
+                            vec3(r.range(-1., 1.), r.range(0., 2.), r.range(-1., 1.)),
+                            1.6,
+                            1,
+                        ),
+                        BreakSource::Stress => (
+                            vec3(r.range(-0.6, 0.6), -0.6 - r.unit(), r.range(-0.6, 0.6)),
+                            0.85,
+                            2,
+                        ),
+                        BreakSource::Pressure { velocity, .. } => {
+                            (velocity, 1., if pal[0] == 1 { 2 } else { 1 })
+                        }
                         BreakSource::Round { dir, speed } => (
                             -dir * speed
                                 + vec3(r.range(-1.5, 1.5), r.range(1., 3.5), r.range(-1.5, 1.5)),
                             0.8,
                             1,
                         ),
-                        BreakSource::Explosion { center, radius } => {
+                        BreakSource::Explosion {
+                            center,
+                            radius,
+                            speed,
+                        } => {
                             let delta = p - center;
                             let falloff = (1. - delta.length() / (radius * 2.2)).max(0.);
-                            let speed = (7. + radius * 3.5) * falloff * r.range(0.6, 1.4);
+                            let speed = speed * falloff * r.range(0.6, 1.4);
                             ((delta.normalize_or_zero() + Vec3::Y * 0.45) * speed, 1., 2)
                         }
                         BreakSource::Fracture { origin, speed } => (
@@ -740,18 +926,57 @@ impl World {
                 };
                 let size = b.grid.step * if pal[0] == 1 { 0.28 } else { 0.42 };
                 for _ in 0..pieces {
+                    let side = (size * scale * r.range(0.55, 1.15)).max(0.025);
                     let mut jitter = || vec3(r.unit(), r.unit(), r.unit()) - 0.5;
                     self.particles.push(Particle {
                         kind: Kind::Chip,
                         pos: p + jitter() * b.grid.step * 0.6,
                         vel: base + vel + jitter() * 1.6,
-                        rotation: jitter() * std::f32::consts::TAU,
+                        rotation: (jitter() + 0.5) * (628. / 100.),
+                        alpha: 1.,
+                        growth: 0.,
+                        lift: 0.,
+                        drag: 0.,
                         spin: jitter() * 14.,
                         color,
-                        size: (size * scale * r.range(0.55, 1.15)).max(0.025),
+                        size: side,
                         age: 0.,
                         life: r.range(7.2, 14.2),
                     });
+                }
+            }
+            if !pane {
+                let pal = self.palette[b.grid.cells[i] as usize];
+                match source {
+                    BreakSource::Round { dir, .. }
+                        if HARD[pal[0] as usize] > 0.7 && r.chance(0.5) =>
+                    {
+                        for _ in 0..3 {
+                            let vel = -dir * 4.
+                                + vec3(r.range(-2., 2.), r.range(0., 3.), r.range(-2., 2.));
+                            self.particles.push(Particle::spark(r, b.pos(i), vel));
+                        }
+                    }
+                    BreakSource::Stress if r.chance(0.35) => {
+                        let c = vec3(0.35, 0.33, 0.31) + rgb(pal) * 0.45;
+                        let size = r.range(0.9, 1.7);
+                        self.particles
+                            .push(Particle::dust(r, b.pos(i), size, c, 0.5));
+                    }
+                    BreakSource::Explosion { radius, .. }
+                        if self.dust_left > 0 && r.chance(0.08) =>
+                    {
+                        let c = vec3(0.35, 0.33, 0.31) + rgb(pal) * 0.45;
+                        self.particles.push(Particle::dust(
+                            r,
+                            b.pos(i),
+                            0.8 + radius * 0.7,
+                            c,
+                            0.5,
+                        ));
+                        self.dust_left -= 1;
+                    }
+                    _ => {}
                 }
             }
             b.remove(i);
@@ -763,9 +988,10 @@ impl World {
         budget - left
     }
     pub fn bore(&mut self, id: usize, p: Vec3, d: Vec3, t: Tool) -> bool {
-        let Some(bi) = self.find(id) else {
-            return false;
-        };
+        self.bore_count(id, p, d, t) > 0
+    }
+    pub fn bore_count(&mut self, id: usize, p: Vec3, d: Vec3, t: Tool) -> usize {
+        let Some(bi) = self.find(id) else { return 0 };
         let b = &mut self.bodies[bi];
         let s = b.grid.step;
         let dir = (b.grid.rot.conjugate() * d).normalize_or_zero();
@@ -786,6 +1012,7 @@ impl World {
         if !hits.is_empty() && b.grid.explosive.is_some() {
             b.fuse = b.fuse.min(self.rng.range(0.12, 0.42))
         }
+        let first = hits.first().map(|x| x.2);
         let ram = t.radius > 1.;
         let mut energy = if ram { t.max as f32 } else { t.power * 1.6 };
         let mut stop = f32::INFINITY;
@@ -806,7 +1033,7 @@ impl World {
                     victims.push(i);
                     energy -= h * 0.4;
                 } else {
-                    b.damage[i] = n.min(254.) as u8;
+                    b.damage_cell(i, n as u8);
                     if n > 140. {
                         b.tint[i] = b.tint[i].max((n - 130.).min(120.) as u8);
                     }
@@ -818,7 +1045,7 @@ impl World {
                 }
             }
         }
-        let broken = !victims.is_empty();
+        let broken = victims.len();
         let chips = if ram {
             (t.max / 4).min(40)
         } else if t.max == 30 {
@@ -835,73 +1062,147 @@ impl World {
             },
             chips,
         );
+        if let Some(first) = first {
+            let pal = self.bodies[bi].grid.cells[first];
+            let c = if pal == 0 {
+                vec3(0.55, 0.52, 0.47)
+            } else {
+                vec3(0.35, 0.33, 0.31) + rgb(self.palette[pal as usize]) * 0.45
+            };
+            self.particles.push(Particle::dust(
+                &mut self.rng,
+                p - d * 0.08,
+                0.25 + t.radius * 1.4 + broken as f32 * 0.02,
+                c,
+                0.45,
+            ));
+        }
         self.bodies[bi].impulse(p, d * t.impulse);
         broken
     }
-    pub fn carve(&mut self, p: Vec3, blast: Blast, mut budget: usize) -> Option<(usize, usize)> {
+    pub fn impact_cut(
+        &mut self,
+        bi: usize,
+        p: Vec3,
+        energy: f32,
+        power: f32,
+        speed: f32,
+        own: bool,
+    ) {
+        let b = &self.bodies[bi];
+        let kind = if b.grid.fixed {
+            b.at(p).map_or(b.material, |i| {
+                self.palette[b.grid.cells[i] as usize][0] as usize
+            })
+        } else {
+            b.material
+        };
+        let s = b.grid.step;
+        let count = energy / (2e6 * HARD[kind].powi(2) * s.powi(3)).max(60.);
+        let reach = (1. - 0.92 * HARD[kind] / power).max(0.).powf(0.6);
+        if count < 0.6 || reach <= 0. {
+            return;
+        }
+        let r = (s * ((count / std::f32::consts::PI).sqrt() + 0.3)).min(if count > 2000. {
+            3.2
+        } else {
+            1.8
+        }) / reach.max(0.25);
+        let (budget, speed, chip, dust) = if own {
+            (8, (speed * 0.3).min(6.), 0.4, 1)
+        } else {
+            (12, (speed * 0.4).min(8.), 0.5, 2)
+        };
+        self.dust_left = dust;
+        let cells = self.cut_sphere(bi, p, r, power, chip, false);
+        self.fracture_cells(
+            bi,
+            cells,
+            BreakSource::Explosion {
+                center: p,
+                radius: r,
+                speed,
+            },
+            budget,
+        );
+        if self.bodies[bi].grid.loads {
+            self.bodies[bi].integrity_delay = self.bodies[bi].integrity_delay.min(0.05);
+        }
+    }
+    fn cut_sphere(
+        &mut self,
+        bi: usize,
+        p: Vec3,
+        r: f32,
+        power: f32,
+        chip: f32,
+        burn: bool,
+    ) -> Vec<usize> {
+        let b = &self.bodies[bi];
+        let local = b.local(p);
+        let mut remove = vec![];
+        let mut scorch = vec![];
+
+        b.region(local, Vec3::splat(r * 1.45), |i| {
+            let dist = b.mid(i).distance(local);
+            let k = self.palette[b.grid.cells[i] as usize][0] as usize;
+            let jitter = 0.78 + 0.44 * hash(i * 31 + b.grid.id * 977);
+            let reach = r * jitter * (1. - 0.92 * HARD[k] / power.max(0.04)).max(0.).powf(0.6);
+            let gain = 255. * chip * (power / HARD[k]).powi(2) * (1. - dist / (r * jitter)).max(0.);
+            if dist <= reach || gain + b.damage[i] as f32 >= 255. {
+                remove.push(i)
+            } else if dist <= r * 1.45 {
+                scorch.push((
+                    i,
+                    (60. + 175. * (1. - (dist - reach) / (r * 1.45 - reach).max(0.05))) as u8,
+                    gain as u8,
+                ));
+            }
+        });
+        let b = &mut self.bodies[bi];
+        for (i, t, d) in scorch {
+            let damage = b.damage[i].saturating_add(d);
+            if damage > 120 {
+                b.tint[i] = b.tint[i].max((damage - 100).min(150));
+            }
+            if burn {
+                b.tint[i] = b.tint[i].max(t);
+            }
+            b.damage_cell(i, damage);
+            b.mark(i);
+        }
+        if b.grid.explosive.is_some() && b.near(p, r) {
+            b.fuse = b.fuse.min(self.rng.range(0.05, 0.35))
+        }
+
+        remove
+    }
+    pub fn carve(
+        &mut self,
+        p: Vec3,
+        blast: Blast,
+        mut budget: usize,
+    ) -> (Option<(usize, usize)>, usize) {
         let Blast {
-            radius: r,
-            power,
-            fire,
-            ..
+            radius: r, power, ..
         } = blast;
-        let mut pressure = None;
+        let mut removed = 0;
+        let mut pressure: Option<(usize, usize)> = None;
         for bi in 0..self.bodies.len() {
             let b = &self.bodies[bi];
             if !b.near(p, r * 5.) {
                 continue;
             }
             let local = b.local(p);
-            let mut remove = vec![];
-            let mut scorch = vec![];
-            let mut ignite = vec![];
-            b.region(local, Vec3::splat(r * 1.45), |i| {
-                let dist = b.mid(i).distance(local);
-                let k = self.palette[b.grid.cells[i] as usize][0] as usize;
-                let jitter = 0.78 + 0.44 * hash(i * 31 + b.grid.id * 977);
-                let reach = r * jitter * (1. - 0.92 * HARD[k] / power.max(0.04)).max(0.).powf(0.6);
-                let gain = 191.25 * (power / HARD[k]).powi(2) * (1. - dist / (r * jitter)).max(0.);
-                if dist <= reach || gain + b.damage[i] as f32 >= 255. {
-                    remove.push(i)
-                } else if dist <= r * 1.45 {
-                    scorch.push((
-                        i,
-                        (60. + 175. * (1. - (dist - reach) / (r * 1.45 - reach).max(0.05))) as u8,
-                        gain as u8,
-                    ));
-                    if dist <= r * 1.15
-                        && BURN[k] > 0.
-                        && self.rng.chance(fire * (1. - 0.5 * dist / (r * 1.15)))
-                    {
-                        ignite.push(i)
-                    }
-                }
-            });
-            let b = &mut self.bodies[bi];
-            for (i, t, d) in scorch {
-                b.tint[i] = b.tint[i].max(t);
-                b.damage[i] = b.damage[i].saturating_add(d);
-                b.mark(i);
-            }
-            for i in ignite.into_iter().take(12) {
-                if self.fires.len() < 200 {
-                    self.fires.push(Fire {
-                        id: b.grid.id,
-                        cell: i,
-                        life: self.rng.range(2., 7.),
-                        next: 0.,
-                    });
-                }
-            }
-            if b.grid.explosive.is_some() && b.near(p, r) {
-                b.fuse = b.fuse.min(self.rng.range(0.05, 0.35))
-            }
+            let remove = self.cut_sphere(bi, p, r, power, 0.75, true);
+            removed += remove.len();
             budget -= self.fracture_cells(
                 bi,
                 remove,
                 BreakSource::Explosion {
                     center: p,
                     radius: r,
+                    speed: 7. + r * 3.5,
                 },
                 budget,
             );
@@ -909,13 +1210,15 @@ impl World {
             if b.grid.fixed
                 && let Some(i) = b.index((local / b.grid.step).floor().as_ivec3())
                 && b.grid.cells[i] == 0
+                && pressure
+                    .is_none_or(|(j, _)| b.grid.cells.len() < self.bodies[j].grid.cells.len())
             {
                 pressure = Some((bi, i));
             }
         }
-        pressure
+        (pressure, removed)
     }
-    pub fn blast(&mut self, p: Vec3, blast: Blast, full: bool) {
+    pub fn blast(&mut self, p: Vec3, blast: Blast, full: bool) -> usize {
         let Blast {
             radius: r,
             power,
@@ -929,10 +1232,9 @@ impl World {
         } else {
             240
         };
-        let pressure = self.carve(p, blast, budget);
-        if let Some((bi, i)) = pressure {
-            self.pressure(bi, i, blast);
-        }
+        self.dust_left = if full { 10 } else { 2 };
+        let (pressure, removed) = self.carve(p, blast, budget);
+        let blown = pressure.map_or(0, |(bi, i)| self.pressure(bi, i, p, blast));
         self.rip_fragments(p, r, power);
         if impulse > 0. {
             self.blast_impulse(p, r, impulse);
@@ -946,31 +1248,14 @@ impl World {
                 }
             }
         }
-        if full {
-            self.sounds.push("explosion");
-            self.particle(
-                Kind::Light,
-                p + Vec3::Y * 0.4,
-                Vec3::ZERO,
-                vec3(255., 176., 96.) / 255.,
-                r,
-                0.3 + r * 0.04,
-            );
-            if p.y < r {
-                self.particle(
-                    Kind::Scorch,
-                    p.with_y(0.012),
-                    Vec3::ZERO,
-                    Vec3::splat(0.05),
-                    r * 2.25,
-                    90.,
-                )
-            }
-            self.puff(Kind::Smoke, p, 32, r * 1.3);
-            self.puff(Kind::Spark, p, 36, r);
-            self.puff(Kind::Dust, p, 16, r);
+        if blast.fire > 0. {
+            self.ignite(p, r * 1.15, blast.fire);
         }
-        self.puff(Kind::Flame, p, if full { 25 } else { 2 }, r);
+        if full {
+            self.sound("explosion");
+            self.explosion_effects(p, r, removed);
+        }
+        removed + blown
     }
     fn rip_fragments(&mut self, p: Vec3, r: f32, power: f32) {
         let mut remaining = 6;
@@ -989,7 +1274,7 @@ impl World {
                     && matches!(k, 4 | 5 | 6 | 9)
                     && HARD[k] <= power * 1.05
                 {
-                    rim.push(i)
+                    rim.push(Some(i))
                 }
             });
             if rim.len() < 24 {
@@ -997,17 +1282,17 @@ impl World {
             }
             for _ in 0..remaining.min(1 + rim.len() / 60) {
                 let b = &self.bodies[bi];
-                let seed = rim[self.rng.index(rim.len())];
-                if b.grid.cells[seed] == 0 {
+                let Some(seed) = rim[self.rng.index(rim.len())] else {
                     continue;
-                }
+                };
                 let at = b.cell(seed);
                 let reach = (self.rng.range(0.28, 0.58) / b.grid.step).round().max(1.) as i32;
+                // Keep the seed distribution unchanged. Once examined, a
+                // cluster is consumed even if too small to release.
                 let group: Vec<_> = rim
-                    .iter()
-                    .copied()
-                    .filter(|&i| {
-                        b.grid.cells[i] != 0 && (b.cell(i) - at).abs().max_element() <= reach
+                    .iter_mut()
+                    .filter_map(|slot| {
+                        slot.take_if(|&mut i| (b.cell(i) - at).abs().max_element() <= reach)
                     })
                     .collect();
                 if group.len() < 4 {
@@ -1066,21 +1351,10 @@ impl World {
             b.vel = b.vel.clamp_length_max(34.);
             b.spin = b.spin.clamp_length_max(20.);
         }
-        for chip in &mut self.particles {
-            if chip.kind != Kind::Chip {
-                continue;
-            }
-            let offset = chip.pos - p;
-            let scale = 1. - offset.length() / (r * 2.2);
-            if scale > 0. {
-                chip.vel +=
-                    (offset.normalize_or_zero() + Vec3::Y * 0.6) * scale * impulse * (6. + r * 2.);
-            }
-        }
     }
-    fn pressure(&mut self, bi: usize, start: usize, blast: Blast) {
+    fn pressure(&mut self, bi: usize, start: usize, center: Vec3, blast: Blast) -> usize {
         let b = &self.bodies[bi];
-        let s = b.grid.step;
+        let step = b.grid.step;
         let mut seen = vec![false; b.grid.cells.len()];
         seen[start] = true;
         let mut queue = vec![(start, 0.)];
@@ -1090,7 +1364,14 @@ impl World {
         while head < queue.len() {
             let (i, d) = queue[head];
             head += 1;
-            for axis in DIRS {
+            for axis in [
+                -IVec3::X,
+                IVec3::X,
+                -IVec3::Z,
+                IVec3::Z,
+                -IVec3::Y,
+                IVec3::Y,
+            ] {
                 let Some(j) = b.index(b.cell(i) + axis) else {
                     vent |= axis.y >= 0;
                     continue;
@@ -1100,25 +1381,59 @@ impl World {
                 }
                 seen[j] = true;
                 if b.grid.cells[j] != 0 {
-                    boundary.push((j, d + s))
-                } else if queue.len() < 9000 && d + s <= blast.radius * 5. {
-                    queue.push((j, d + s))
+                    boundary.push((j, d + step, axis.as_vec3()))
+                } else if queue.len() < 9000 && d + step <= blast.radius * 5. {
+                    queue.push((j, d + step))
                 }
             }
         }
         let energy = blast.power * 1.2e7;
         let confined =
-            energy / (queue.len() as f32 * s.powi(3)).max(1.) * if vent { 0.5 } else { 1. };
-        let mut cut = vec![];
-        for (i, d) in boundary {
+            energy / (queue.len() as f32 * step.powi(3)).max(1.) * if vent { 0.5 } else { 1. };
+        let mut blown = 0;
+        for (i, d, dir) in boundary {
+            let b = &self.bodies[bi];
+            if b.grid.cells[i] == 0 {
+                continue;
+            }
             let pressure = (energy / (std::f32::consts::TAU * d.powi(3) + 50.))
                 .max(confined * (-d / (blast.radius * 2.)).exp());
             let h = HARD[self.palette[b.grid.cells[i] as usize][0] as usize];
-            if pressure >= (6000. + 1.2e6 * h * h) * (0.85 + 0.3 * hash(i * 7 + b.grid.id)) {
-                cut.push(i)
+            let strength = 6000. + 1.2e6 * h * h;
+            if pressure < strength * (0.85 + 0.3 * hash(i * 7 + b.grid.id)) {
+                continue;
+            }
+            // Shatter immediately. Later cells on the same pane may have
+            // vanished by the time the wave reaches their boundary entry.
+            let speed = (3. + pressure / strength * 2.5).min(22.);
+            let r = &mut self.rng;
+            let velocity = dir * speed + vec3(r.range(-1., 1.), r.range(0., 2.), r.range(-1., 1.));
+            let emit = blown < 220 || r.chance(0.25);
+            self.fracture_cells(
+                bi,
+                vec![i],
+                BreakSource::Pressure { dir, velocity },
+                usize::from(emit),
+            );
+            blown += 1;
+        }
+        if blast.impulse > 0. && confined > 2000. {
+            let (fixed, loose) = self.bodies.split_at_mut(bi + 1);
+            let b = &fixed[bi];
+            for body in loose.iter_mut().filter(|b| !b.grid.fixed && b.alive > 0) {
+                let p = body.center();
+                if b.index((b.local(p) / step).floor().as_ivec3())
+                    .is_some_and(|i| seen[i])
+                {
+                    let delta = p - center;
+                    let push = blast.impulse * confined.min(2e5) * 0.004 * body.mass.cbrt();
+                    body.impulse(p, (delta / delta.length().max(0.5) + Vec3::Y * 0.3) * push);
+                    body.vel = body.vel.clamp_length_max(30.);
+                    body.spin = body.spin.clamp_length_max(15.);
+                }
             }
         }
-        self.break_cells(bi, cut, b.pos(start), 10., 80);
+        blown
     }
     // Copy each detached island into its tight local bounds. Preserve the
     // rigid velocity field, including the offset from the parent's centre.
@@ -1135,7 +1450,7 @@ impl World {
                 .count()
                 >= MAX_BODIES
         {
-            self.break_cells(bi, indices.to_vec(), b.pos(indices[0]), 2., 24);
+            self.fracture_cells(bi, indices.to_vec(), BreakSource::Island, 24);
             return;
         }
         let mut lo = b.grid.size;
@@ -1148,6 +1463,7 @@ impl World {
         let size = hi - lo + 1;
         let offset = lo.as_vec3() * b.grid.step;
         let mut grid = Grid {
+            surface: Default::default(),
             id: self.next_id,
             size,
             step: b.grid.step,
@@ -1175,6 +1491,7 @@ impl World {
         child.spin = b.spin;
         child.sleeping = false;
         child.strike = b.strike;
+        child.fracture_cooldown = b.fracture_cooldown;
         child.last_energy = b.last_energy;
         let b = &mut self.bodies[bi];
         for (i, j) in remap {
@@ -1241,11 +1558,10 @@ impl World {
             self.split(bi, &group);
         }
         if released {
-            self.sounds.push("crumble");
             self.puff(Kind::Dust, center, 12, 2.);
         }
     }
-    fn process_edits(&mut self, dt: f32) {
+    pub(crate) fn process_edits(&mut self, dt: f32) {
         for bi in 0..self.bodies.len() {
             let b = &mut self.bodies[bi];
             b.check -= dt;
@@ -1253,14 +1569,9 @@ impl World {
                 continue;
             }
             b.check = f32::INFINITY;
-            let (c, h) = b.bounds;
             let fixed = b.grid.fixed;
             if b.grid.loads && b.alive > 0 {
-                let victims = self.integrity(bi, false).1;
-                if !victims.is_empty() {
-                    self.break_cells(bi, victims, c, 2., 35);
-                    self.bodies[bi].check = self.rng.range(0.18, 0.28);
-                }
+                b.integrity_delay = b.integrity_delay.min(0.08);
             }
             if self.bodies[bi].alive > 0 {
                 self.connectivity(bi)
@@ -1269,11 +1580,24 @@ impl World {
             let old = b.center();
             b.rebuild(&self.palette);
             b.vel += b.spin.cross(b.center() - old);
-            if fixed {
+            let removed = b.removed.take();
+            if fixed && let Some((lo, hi)) = removed {
+                let c = b.world((lo + hi + 1).as_vec3() * (0.5 * b.grid.step));
+                let h = Mat3::from_quat(b.grid.rot).abs()
+                    * (hi - lo + 1).as_vec3()
+                    * (0.5 * b.grid.step);
+                for chip in &mut self.particles {
+                    if chip.kind == Kind::Chip
+                        && chip.vel == Vec3::ZERO
+                        && ((chip.pos - c).abs() - h).max_element() < 0.2
+                    {
+                        chip.vel.y = -0.001;
+                    }
+                }
                 for (j, a) in self.bodies.iter_mut().enumerate() {
                     if j == bi
                         || a.alive == 0
-                        || ((c - a.bounds.0).abs() - h - a.bounds.1).max_element() > 0.14
+                        || ((c - a.bounds.0).abs() - h - a.bounds.1).max_element() > 0.24
                     {
                         continue;
                     }
@@ -1289,7 +1613,35 @@ impl World {
             }
         }
     }
+    // Let connected debris detach immediately. The original schedules a
+    // separate load pass 80 ms later, with at most two solves per tick.
+    fn process_integrity(&mut self, dt: f32) {
+        let mut budget = 2;
+        for bi in 0..self.bodies.len() {
+            let b = &mut self.bodies[bi];
+            b.integrity_delay -= dt;
+            if b.integrity_delay > 0. || b.alive == 0 || budget == 0 {
+                continue;
+            }
+            b.integrity_delay = f32::INFINITY;
+            budget -= 1;
+            let victims = self.integrity(bi, false).1;
+            if !victims.is_empty() {
+                self.fracture_cells(bi, victims, BreakSource::Stress, usize::MAX);
+                self.process_edits(0.);
+                self.bodies[bi].integrity_delay = self.bodies[bi]
+                    .integrity_delay
+                    .min(self.rng.range(0.18, 0.28));
+            }
+        }
+    }
+    #[cfg(test)]
     pub fn step(&mut self, dt: f32) {
+        self.step_with_actors(dt, &mut []);
+    }
+    pub fn step_with_actors(&mut self, dt: f32, actors: &mut [combat::Loose]) {
+        self.glass_delay -= dt;
+        self.crash_delay -= dt;
         for b in &mut self.bodies {
             b.fuse -= dt;
             if b.fuse <= 0.
@@ -1301,72 +1653,13 @@ impl World {
                 b.grid.cells.fill(0);
             }
         }
-        self.update_fire(dt);
         self.process_edits(dt);
         self.bodies.retain(|b| b.alive > 0);
-        self.physics(dt);
+        self.physics(dt, actors);
+        self.process_edits(0.);
+        self.update_fire(dt);
+        self.process_integrity(dt);
         self.update_particles(dt);
-    }
-    fn update_fire(&mut self, dt: f32) {
-        let mut fires = std::mem::take(&mut self.fires);
-        fires.retain_mut(|f| {
-            let Some(bi) = self.find(f.id) else {
-                return false;
-            };
-            let b = &mut self.bodies[bi];
-            if b.grid.cells[f.cell] == 0 {
-                return false;
-            }
-            f.life -= dt;
-            f.next -= dt;
-            if f.next <= 0. {
-                f.next = 0.15;
-                let p = b.pos(f.cell);
-                let s = b.grid.step;
-                b.tint[f.cell] = b.tint[f.cell].saturating_add(14);
-                b.mark(f.cell);
-                if b.grid.explosive.is_some() {
-                    b.fuse = b.fuse.min(0.4)
-                }
-                self.puff(Kind::Flame, p, 2, s * 2.);
-                self.puff(Kind::Smoke, p, 1, s * 2.);
-                if self.rng.chance(0.22) && self.fires.len() + 1 < 200 {
-                    let d = if self.rng.chance(0.5) {
-                        IVec3::Y
-                    } else {
-                        DIRS[self.rng.index(6)]
-                    };
-                    let target = p + d.as_vec3() * s;
-                    for b in &self.bodies {
-                        if !b.near(target, 0.) {
-                            continue;
-                        }
-                        if let Some(j) = b.at(target)
-                            && b.tint[j] < 160
-                            && self
-                                .rng
-                                .chance(BURN[self.palette[b.grid.cells[j] as usize][0] as usize])
-                        {
-                            self.fires.push(Fire {
-                                id: b.grid.id,
-                                cell: j,
-                                life: self.rng.range(2., 7.),
-                                next: 0.,
-                            });
-                            break;
-                        }
-                    }
-                }
-                if f.life <= 0. {
-                    self.break_cells(bi, vec![f.cell], p, 1., 2);
-                    return false;
-                }
-            }
-            true
-        });
-        fires.append(&mut self.fires);
-        fires.truncate(200);
-        self.fires = fires;
     }
     fn update_particles(&mut self, dt: f32) {
         // Nearby chips share a list of static collision candidates.
@@ -1414,9 +1707,10 @@ impl World {
                 }
                 return true;
             }
-            if p.kind == Kind::Spark {
-                p.vel.y -= 9.81 * dt;
-            }
+            p.vel *= (-p.drag * dt).exp();
+            p.vel.y += p.lift * dt;
+            p.size = (p.size + p.growth * dt).max(0.01);
+            p.rotation += p.spin * dt;
             p.pos += p.vel * dt;
             true
         });

@@ -57,8 +57,20 @@ pub struct Blast {
     pub impulse: f32,
     pub fire: f32,
 }
+/// Static contact material belongs to the whole structure. The facade
+/// and interior can use different voxel materials.
+#[derive(Clone, Copy, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Surface {
+    #[default]
+    Masonry,
+    Wood,
+    Glass,
+}
 #[derive(Deserialize)]
 pub struct Grid {
+    #[serde(default)]
+    pub surface: Surface,
     pub id: usize,
     pub size: IVec3,
     pub step: f32,

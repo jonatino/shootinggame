@@ -2,11 +2,11 @@
 
 The reference is [68b56e4](https://github.com/jonatino/shootinggame/tree/68b56e4), the last game before the Rust port. The desktop executable uses Rust and Volta. The old game ran from a separate archive for measurement. The [reference fixture](tests/fixtures/original-68b56e4.json) contains numbers, labels and positions only.
 
-The native port passes the sampled movement, firing, pickup and vehicle checks below. Full 1:1 parity remains unverified. The controlled cannon replay removes 6.2% fewer fixed voxels. Climbing intentionally follows the redesigned controls.
+The native port reproduces the full sequence of 429 shots for seed 41 and the exact cells removed at 21 checkpoints across three seeds. Two of the replays still differ in shot placement. Climbing uses the redesigned controls and can follow live rubble.
 
 ## What matches
 
-Run `cargo test --locked --lib regression::parity` to compare the current simulation with the reference. [The tests](src/regression/parity.rs) use the original CPU harness's seed 41 and 120 Hz clock.
+Run `cargo test --locked --lib regression::parity` to compare the current simulation with the reference. [The tests](src/regression/parity.rs) use the original CPU harness's 120 Hz clock and default to seed 41.
 
 | Check | Reference input | Evidence |
 | --- | --- | --- |
@@ -20,13 +20,43 @@ Run `cargo test --locked --lib regression::parity` to compare the current simula
 
 The reference measurements come from `tests/support/game-runtime.cjs` in the archive using the small gameplay world for motion, weapons and vehicles, the full city for pickups and the dummy, and `tests/support/voxel-runtime.cjs` for the material probes. The fixture stores quaternion components in x, y, z, w order. Fixture measurements retain seven decimal places. Combat, charge, vehicle and traversal tests also cover outcomes without a numeric reference.
 
-## What still differs
+## Cannon replay
 
-The fixed replay starts at spawn for 840 frames. It then moves to (10, 0, 14), sets yaw to 0 and pitch to 0.02, and fires the cannon for 720 frames at 60 Hz. Both games finish at (10, 0, 14.195) after 429 shots and hit only structures 8, 13 and 15. The original removes 384, 387 and 58 fixed voxels from those structures. Native removes 354, 386 and 38. The test checks the player position, cadence and damaged structures at seven points. It requires the sum of absolute differences in loss per structure to stay within 10% of the total reference loss at each point. Final damage differs by 51 cells (6.2%). This is a regression limit for a stochastic scenario. It does not establish identical fracture.
+The original and Rust simulations start with seed 41, 367,247 occupied fixed cells and 85 loose bodies. Run 840 frames at spawn. Move to (10, 0, 14), set yaw to 0 and pitch to 0.02, reset interpolation, settle the camera and pose for one second, then hold the cannon trigger for 720 frames. Each frame runs two 120 Hz simulation ticks before presenting at 60 Hz.
 
-Both games use randomness in spread and destruction. The random streams and animated muzzle transforms differ. Even the original sometimes drops the rear building on other seeds. Individual particle paths, complex rubble piles and vehicle collisions have no guarantee of matching step for step. Lighting, shadows, transparencies, animation blending and sound playback also differ between the two renderers and audio systems. The requested live-surface climbing and its controls remain in place. The numeric comparisons cover the specific scenarios above. They do not establish full game parity.
+The [cannon fixture](tests/fixtures/cannon-68b56e4.json) records both endpoints of each shot, six arm joints per checkpoint, and the indices of cells that disappeared since the previous checkpoint. It comes from the archived CPU harness with the full city, a fixed clock, and the original game loop. The test uses these records only for assertions. Changing a single removed cell fails the check even if the number of cells removed stays the same.
 
-## Rendered performance
+| Frame | Shots | Fixed cells removed | Loose bodies | Chips |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1 | 110 | 85 | 218 |
+| 12 | 8 | 792 | 89 | 1214 |
+| 60 | 36 | 827 | 90 | 1256 |
+| 120 | 72 | 829 | 90 | 1267 |
+| 240 | 143 | 829 | 90 | 1267 |
+| 480 | 286 | 829 | 90 | 1137 |
+| 720 | 429 | 829 | 90 | 414 |
+
+Both runs finish at (10, 0, 14.195). The same 384, 387 and 58 cells disappear from structures 8, 13 and 15 respectively. The test requires each muzzle position and shoulder, elbow and palm position to be within 0.00001 world units of the reference. Shot endpoints must be within 0.0001 world units.
+
+## Additional seeds
+
+Run `cargo test --locked --lib cannon_damage_across_seeds -- --nocapture` to print the trajectory and debris differences. The [additional recordings](tests/fixtures/cannon-grids-68b56e4.json) repeat the same inputs with seeds 1 and 42. The test requires the exact fixed grids and loose body counts at all seven checkpoints for each seed. It also checks whether every round lands on the ground or hits something above it. The diagnostic reports differences in muzzle positions, endpoints and chip counts separately.
+
+| Seed | Final fixed cells removed | Matched shots out of 429 | First difference | Final chips, original | Final chips, Rust |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 865 | 27 | 28 | 429 | 431 |
+| 41 | 829 | 429 | None | 414 | 414 |
+| 42 | 874 | 360 | 290 | 447 | 447 |
+
+In seed 1 a falling arm hits rubble earlier in Rust. The original registers a 3.415 m/s strike on frame 44. In seed 42, dust appears at a different time after the dummy respawns. Effects and shot spread draw from the same random sequence, so these contacts change later shots. Of 471 differing endpoints, 470 are ground hits. The other is shot 288 of seed 1, which hits the dummy at a different height. The chip counts agree at 20 of 21 checkpoints.
+
+## Scope of the comparison
+
+The native checks use a private headless Weston desktop and Vulkan for rendered frames. The original screenshots and the native frames agree on framing and the visible opening in the glass wall. Small differences remain in glass shading, shadow edges, text rasterization and animation. The HUD describes the new climbing actions. The audio system selects pre-rendered Vorbis samples for different material and energy levels. This approximates the original continuous Web Audio filter and envelope changes.
+
+## Historical performance at 1af5e2d
+
+These measurements predate the changes above. No performance tests were run for this revision.
 
 | Scene | Build | FPS | 1% low | CPU | Memory | Peak |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |

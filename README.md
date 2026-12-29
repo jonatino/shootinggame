@@ -54,8 +54,8 @@ The Volta CLI builds into `web/pkg` and serves `web/index.html`. Run `tools/pack
 ## Code and assets
 
 - `src/lib.rs` connects the simulation to Volta input, rendering, audio and storage. Browser preferences reuse the original `proxy-climb.settings.v1` key.
-- `src/game.rs`, `combat.rs` and `vehicle.rs` advance gameplay at 120 Hz. `voxel.rs`, `integrity.rs` and `physics.rs` handle edits, load transfer, collisions and fracture at 60 Hz.
-- `src/meshing.rs`, `render.rs` and `city.wgsl` turn dirty voxel chunks and instanced models into Volta mesh draws. `animation.rs` samples the same poses for drawing and locating the weapon muzzle. `ui.rs` draws the HUD and menus.
+- `src/game.rs`, `combat.rs` and `vehicle.rs` advance gameplay at 120 Hz. `voxel.rs`, `integrity.rs` and `physics.rs` handle edits, load transfer, collisions and fracture at 60 Hz. `effects.rs` controls particle emission and fire spread.
+- `src/meshing.rs`, `render.rs` and `city.wgsl` turn dirty voxel chunks and instanced models into Volta mesh draws. `composite.wgsl` converts the blended scene to linear color for Volta. `animation.rs` solves both arms from the same weapon pose used to locate the muzzle. `ui.rs` draws the HUD and menus.
 - `build.rs` compiles [the city sources](assets/city/) into a compressed level that Cargo embeds in both builds. The native build and all gameplay checks run without Node.js.
 - The browser runs the Rust game as WebAssembly. The HTML loader starts the generated bindings in `dist/game.js`. Browser checks use Playwright.
 
@@ -65,7 +65,7 @@ Change placements, body transforms, actor routes, pickups and vehicle specificat
 
 `src/climbing.rs` probes the live voxel geometry, so changing the map requires no extra traversal data. `models.json.gz` contains gzip-compressed JSON with geometry, model templates and animation poses. Cargo validates the grid ranges, palette indices and climbing rigs and rebuilds on asset changes.
 
-The game embeds the 14 Vorbis effects in `assets/sfx`. To regenerate them with FFmpeg installed, run `cargo run --locked --example sounds -- assets/sfx`. Pass a different output directory to compare new effects before replacing the originals.
+The game embeds 14 sound effects in `assets/sfx`, with additional Vorbis clips for quieter crashes, crumbling and glass breakage. To regenerate them with FFmpeg installed, run `cargo run --locked --example sounds -- assets/sfx`. Pass a different output directory to compare new effects before replacing the originals.
 
 The Rust animation code blends clips from the original character rig and adjusts each grounded leg to the current surface. See the [comparison with the original game](PARITY.md) for reference measurements, differences and native performance data.
 

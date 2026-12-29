@@ -372,7 +372,7 @@ impl Sim {
         p.vel = Vec3::ZERO;
         if matches!(p.mode, Mode::Climb(c) if c.entry == Entry::Jumping) {
             p.vel.y = JUMP;
-            self.world.sounds.push("jump");
+            self.world.sound("jump");
         }
         p.jump_buffer = 0.;
         p.grace = 0.;

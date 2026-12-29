@@ -113,6 +113,7 @@ pub struct Sim {
     pub level: Level,
     pub world: World,
     pub player: Player,
+    pub pose: animation::WeaponPose,
     pub camera: Camera,
     pub input: Controls,
     pub vehicles: Vec<Vehicle>,
@@ -143,13 +144,19 @@ pub fn flat(v: Vec3) -> Vec3 {
 
 impl Sim {
     pub fn new(mut level: Level, seed: u64) -> Self {
-        let world = World::new(&mut level, seed);
+        let mut world = World::new(&mut level, seed);
         let vehicles = level.fleet.iter().map(Vehicle::new).collect();
-        let combat = Combat::new(&level);
+        let mut combat = Combat::new(&level);
+        for (a, spec) in combat.actors.iter_mut().zip(&level.actors) {
+            if !spec.path.is_empty() {
+                a.phase = world.rng.unit() * std::f32::consts::TAU;
+            }
+        }
         let mut sim = Self {
             level,
             world,
             player: Player::default(),
+            pose: Default::default(),
             camera: Camera {
                 pos: SPAWN,
                 dir: -Vec3::Z,
@@ -190,7 +197,7 @@ impl Sim {
         }
         self.player.hp -= hp;
         self.player.hurt = 0.25;
-        self.world.sounds.push("hurt");
+        self.world.sound("hurt");
         if self.player.hp <= 0. {
             self.player = Player {
                 shield: 1.5,
@@ -320,11 +327,12 @@ impl Sim {
         self.actors(dt);
         self.projectiles(dt);
         if self.ticks % 2 == 0 {
-            self.world.step(dt * 2.);
+            self.world.step_with_actors(dt * 2., &mut self.combat.loose);
             for (at, blast) in std::mem::take(&mut self.world.pending) {
                 self.explode(at, blast)
             }
         }
+        self.loose_bodies(dt);
         if mode != std::mem::discriminant(&self.player.mode)
             || self.player.pos.distance_squared(self.player.prev) >= 4.
         {
@@ -424,6 +432,8 @@ impl Sim {
             0.
         };
         c.fov += (75. + 8. * sprint * self.motion - c.fov) * blend(8., dt);
+        self.world.listener = c.pos;
+        self.update_pose(dt);
         self.target = None;
         if self.hint_time <= 0. {
             self.hint = self.prompt()
@@ -560,6 +570,8 @@ impl Sim {
         };
         let target = dir * if run { SPRINT } else { WALK };
         let mut vel = p.vel.lerp(target.with_y(p.vel.y), blend(rate, dt));
+        let accel = (flat(vel - p.vel) / (dt * 12.)).clamp(Vec3::NEG_ONE, Vec3::ONE);
+        self.pose.acceleration = self.pose.acceleration.lerp(accel, blend(18., dt));
         let mut pos = p.pos;
         let steps = (vel.length() * dt / 0.14).ceil().clamp(1., 32.) as usize;
         let ds = dt / steps as f32;
@@ -625,18 +637,18 @@ impl Sim {
             p.grace = 0.;
             vel.y = JUMP;
             grounded = false;
-            self.world.sounds.push("jump")
+            self.world.sound("jump")
         }
         let speed = flat(pos - p.pos).length() / dt;
+        self.pose.load += (((speed - self.pose.speed) / (dt * 12.)).clamp(-1., 1.)
+            - self.pose.load)
+            * blend(18., dt);
+        self.pose.speed = speed;
+        self.pose.target_heading = self.camera.yaw;
         p.speed += (speed - p.speed) * (dt * 8.).min(1.);
         p.run = grounded && run && speed > 0.08;
         p.pos = pos;
         p.vel = vel;
         p.grounded = grounded;
-        let delta = self.camera.yaw - p.heading;
-        p.heading += delta.sin().atan2(delta.cos()) * blend(22., dt);
-        if grounded && flat(vel).length() > 0.01 {
-            p.phase = (p.phase + dt * (if p.run { 21.4 } else { 14.2 })) % std::f32::consts::TAU
-        }
     }
 }

@@ -7,6 +7,7 @@ struct Scene {
     sun: mat4x4f,
     camera: vec4f,
     options: vec4f,
+    feedback: vec4f,
     lights: array<LocalLight,5>,
 }
 struct Object {
@@ -37,12 +38,15 @@ struct Output {
     @location(1) normal: vec3f,
     @location(2) rgb: vec3f,
     @location(3) cell: vec3f,
+    @location(4) opacity: f32,
 }
 @vertex fn vs_shadow(v: Vertex) -> @builtin(position) vec4f {
     return scene.sun * obj.model * mat4x4f(v.x,v.y,v.z,v.w) * vec4f(v.p,1.);
 }
 @vertex fn vs_main(v: Vertex) -> Output {
-    let model = obj.model * mat4x4f(v.x,v.y,v.z,v.w);
+    var x=v.x;
+    if obj.flags.z>0.5 {x.w=0.;}
+    let model = obj.model * mat4x4f(x,v.y,v.z,v.w);
     let world = model * vec4f(v.p,1.);
     var out: Output;
     out.position = scene.view * world;
@@ -50,6 +54,7 @@ struct Output {
     let m = mat3x3f(model[0].xyz,model[1].xyz,model[2].xyz);
     out.normal = normalize(m * (v.n / vec3f(dot(m[0],m[0]),dot(m[1],m[1]),dot(m[2],m[2]))));
     out.rgb = v.rgb * v.color * obj.tint.rgb;
+    out.opacity=select(obj.tint.a,v.x.w,obj.flags.z>0.5);
     out.cell = v.p - v.n * 0.5;
     return out;
 }
@@ -64,12 +69,20 @@ fn shade(world:vec3f) -> f32 {
     if scene.options.x<0.5 || any(uv<vec2f(0.)) || any(uv>vec2f(1.)) || projected.z>1. || projected.z<0. {
         return 1.;
     }
-    var sum=0.;
-    for(var i=0; i<4; i++){
-        let offset=(vec2f(f32(i&1),f32(i>>1))-0.5)*scene.options.y;
-        sum+=textureSampleCompareLevel(shadows,comparison,uv+offset,projected.z-0.0004);
-    }
-    return sum*0.25;
+    // A 3x3 box of bilinear depth comparisons has four weights per
+    // axis [1-f, 1, 1, f]. Fold adjacent taps into the hardware sampler.
+    let texel=scene.options.y;
+    let f=fract(uv/texel-0.5);
+    let mid=uv-f*texel;
+    let a=2.-f;
+    let b=1.+f;
+    let lo=mid+texel*(1./a-1.);
+    let hi=mid+texel*(1.+f/b);
+    let z=projected.z-0.0004;
+    return (textureSampleCompareLevel(shadows,comparison,lo,z)*a.x*a.y
+        +textureSampleCompareLevel(shadows,comparison,vec2f(hi.x,lo.y),z)*b.x*a.y
+        +textureSampleCompareLevel(shadows,comparison,vec2f(lo.x,hi.y),z)*a.x*b.y
+        +textureSampleCompareLevel(shadows,comparison,hi,z)*b.x*b.y)/9.;
 }
 fn glass_specular(n:vec3f,l:vec3f,v:vec3f) -> vec3f {
     let half_dir=normalize(l+v);
@@ -80,7 +93,7 @@ fn glass_specular(n:vec3f,l:vec3f,v:vec3f) -> vec3f {
 @fragment fn fs_main(in: Output) -> @location(0) vec4f {
     let sky=vec3f(143.,184.,216.)/255.;
     var col=in.rgb;
-    var alpha=obj.tint.a;
+    var alpha=in.opacity;
     var n=normalize(in.normal);
     let light=normalize(vec3f(40.,60.,25.));
     let eye=scene.camera.xyz-in.world;
@@ -113,12 +126,19 @@ fn glass_specular(n:vec3f,l:vec3f,v:vec3f) -> vec3f {
     if obj.flags.z>0.5 {
         let r=length(in.cell.xy*2.);
         alpha*=1.-smoothstep(0.15,1.,r);
+        if alpha<0.004 { discard; }
+        if obj.flags.z>1.5 {col*=0.72+0.5*(in.cell.y+0.5)-0.18*(1.-r);}
     }
     col=mix(col,sky,smoothstep(90.,260.,1./in.position.w));
-    if scene.options.z>0.5 {
-        col=mix(col,vec3f(0.86,0.06,0.04),scene.options.z*0.4*smoothstep(0.32,0.76,length(in.position.xy/scene.camera.ww-vec2f(scene.options.w,1.)*0.5)));
+    // The hit flash is circular. The low-health pulse is elliptical and
+    // follows the viewport aspect ratio, including on wide displays.
+    if scene.options.z>0. || scene.feedback.x>0. {
+        let half_size=vec2f(scene.options.w,1.)*0.5;
+        let delta=in.position.xy/scene.camera.w-half_size;
+        let health=clamp((length(delta/half_size)*0.70710678-0.55)/0.45,0.,1.);
+        let hit=clamp((length(delta)/length(half_size)-0.6)/0.4,0.,1.);
+        col=mix(col,vec3f(180.,20.,20.)/255.,health*scene.feedback.x*0.55);
+        col=mix(col,vec3f(255.,40.,40.)/255.,hit*scene.options.z*0.35);
     }
-    // Volta samples the color target in linear space.
-    let linear=select(col/12.92,pow((max(col,vec3f(0.))+0.055)/1.055,vec3f(2.4)),col>vec3f(0.04045));
-    return vec4f(linear,alpha);
+    return vec4f(col,alpha);
 }
