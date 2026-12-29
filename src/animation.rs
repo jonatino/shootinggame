@@ -127,9 +127,7 @@ impl Default for WeaponPose {
         }
     }
 }
-fn angle_delta(d: f32) -> f32 {
-    d.sin().atan2(d.cos())
-}
+use volta::math::{angle_delta, lerp_angle};
 fn euler(v: Vec3) -> Mat4 {
     Mat4::from_quat(Quat::from_euler(volta::glam::EulerRot::XYZ, v.x, v.y, v.z))
 }
@@ -161,11 +159,11 @@ impl Sim {
         let step = (2. * p.phase).cos() * f32::from(walk);
         let bounce = step * (0.058 + 0.045 * run);
         let yaw = pose.target_heading;
-        p.heading += angle_delta(yaw - p.heading) * blend(22., dt);
+        p.heading = lerp_angle(p.heading, yaw, blend(22., dt));
         let local = Quat::from_rotation_y(-p.heading - PI);
         let vel = (local * p.vel / WALK).clamp(Vec3::NEG_ONE, Vec3::ONE);
         let accel = local * pose.acceleration;
-        let turn = (angle_delta(yaw - p.heading) * 0.8).clamp(-1., 1.);
+        let turn = (angle_delta(p.heading, yaw) * 0.8).clamp(-1., 1.);
         let aim = local * self.camera.dir;
         let roll = self.combat.kick_roll * f32::from(ready);
         let kick = self.combat.recoil * f32::from(ready);
@@ -217,7 +215,7 @@ impl Sim {
             + turn * 0.04
             + roll * 0.8;
         pose.angles.x += (pitch - pose.angles.x) * blend(18., dt);
-        pose.angles.y += angle_delta(azimuth - pose.angles.y) * blend(18., dt);
+        pose.angles.y = lerp_angle(pose.angles.y, azimuth, blend(18., dt));
         pose.angles.z += (bank - pose.angles.z) * blend(16., dt);
         // The authored player faces +Z. Rust's player faces -Z.
         pose.chest = Mat4::from_translation(Vec3::Y * (0.15 + bounce))

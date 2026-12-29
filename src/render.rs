@@ -5,10 +5,8 @@ use meshing::Mesh;
 use rustc_hash::FxHashMap;
 use volta::glam::camera::rh::{proj::directx, view};
 use volta::{
-    Color, RenderContext,
+    RenderContext, RenderTarget,
     mesh::{self, wgpu as w},
-    render_context::RenderTargetHandle,
-    texture::TextureRegion,
 };
 use voxel::*;
 use w::util::DeviceExt;
@@ -64,10 +62,10 @@ struct Surface {
     chunks: FxHashMap<IVec3, [Option<GeometryBuffers>; 2]>,
 }
 pub struct Renderer {
-    output: RenderTargetHandle,
+    output: RenderTarget,
     composite: usize,
     depth: w::TextureView,
-    size: (u32, u32),
+
     quality: u8,
     pass: mesh::MeshPass,
     material: w::BindGroup,
@@ -163,11 +161,21 @@ fn node_key(node: &Node) -> usize {
 fn transform(pos: Vec3, q: Quat, size: Vec3) -> Mat4 {
     Mat4::from_scale_rotation_translation(size, q, pos)
 }
+fn render_scale(rc: &dyn RenderContext, quality: u8) -> f32 {
+    rc.dpi_scale().min(match quality {
+        0 => 2.,
+        1 => 1.5,
+        _ => 1.,
+    })
+}
 impl Renderer {
     pub fn new(rc: &mut dyn RenderContext, level: &Level, quality: u8) -> Self {
         let composite = rc.load_shader_with_uniforms(include_str!("composite.wgsl"), &[]);
-        let output = rc.create_smooth_render_target(1, 1);
-        let gpu = rc.gpu_target(&output).expect("Volta mesh device");
+        let mut output = RenderTarget::default();
+        let scale = render_scale(rc, quality);
+        output.resize(rc, scale);
+        let (w, h) = output.size();
+        let gpu = output.gpu(rc).expect("Volta mesh device");
         let device = gpu.device;
         let pass = mesh::MeshPass::new(
             device,
@@ -182,7 +190,7 @@ impl Renderer {
             1,
             w::TextureFormat::Rgba8Unorm,
         ));
-        let depth = mesh::attachment(device, 1, 1, w::TextureFormat::Depth24Plus);
+        let depth = mesh::attachment(device, w, h, w::TextureFormat::Depth24Plus);
         let mut shapes: Vec<_> = level
             .geometry
             .iter()
@@ -238,7 +246,7 @@ impl Renderer {
             output,
             composite,
             depth,
-            size: (1, 1),
+
             quality,
             pass,
             material,
@@ -281,24 +289,14 @@ impl Renderer {
         }
     }
     pub fn draw(&mut self, rc: &mut dyn RenderContext, sim: &mut Sim) {
-        let (width, height) = rc.screen_size();
-        let dpi = rc.dpi_scale();
-        let scale = match self.quality {
-            0 => dpi.min(2.),
-            1 => dpi.min(1.5),
-            _ => dpi.min(1.),
-        };
-        let (w, h) = (
-            (width * scale).round().max(1.) as u32,
-            (height * scale).round().max(1.) as u32,
-        );
-        if self.size != (w, h) {
-            self.size = (w, h);
-            rc.resize_smooth_render_target(&mut self.output, w, h);
+        let scale = render_scale(rc, self.quality);
+        let resized = self.output.resize(rc, scale);
+        let (w, h) = self.output.size();
+        if resized {
             self.depth = mesh::attachment(&self.pass.device, w, h, w::TextureFormat::Depth24Plus);
         }
         self.sync(sim);
-        let gpu = rc.gpu_target(&self.output).unwrap();
+        let gpu = self.output.gpu(rc).unwrap();
         for (v, spec) in sim.vehicles.iter().zip(&mut sim.level.fleet) {
             let Some(track) = &spec.track else { continue };
             let Some(node) = spec.model.iter_mut().find(|n| n.joint == "track") else {
@@ -647,14 +645,7 @@ impl Renderer {
         );
         gpu.queue.submit([encoder.finish()]);
         rc.set_shader(Some(self.composite));
-        TextureRegion::from_handle(self.output.texture).draw_wh(
-            0.,
-            0.,
-            width,
-            height,
-            Color::from_hex(0xffffff),
-            rc,
-        );
+        self.output.present(rc);
         rc.set_shader(None);
     }
 }

@@ -20,7 +20,7 @@ mod voxel;
 
 use game::{Controls, Sim};
 use ui::{Hud, Prefs};
-use volta::{AutoSave, Context, Game, Key, RenderContext, SaveSlot, Saves, Stage};
+use volta::{AutoSave, Context, Game, Key, RenderContext, SavePass, Setup, Stage};
 
 macro_rules! clips {
     ($($key:literal),* $(,)?) => {
@@ -86,11 +86,13 @@ impl ProxyClimb {
             return;
         }
 
-        let step = self
-            .clock
-            .run(dt as f64, Some(std::time::Duration::from_millis(8)), || {
-                s.tick()
-            });
+        let step = ctx.input.actions.run(&mut self.clock, dt as f64, |a| {
+            s.input.jump = a.pressed("jump");
+            s.input.interact = a.pressed("interact");
+            s.input.descend = a.down("descend");
+            s.input.detonate = a.pressed("detonate");
+            s.tick()
+        });
         s.present(dt, step.alpha);
         for (sound, level) in s.world.sounds.drain(..) {
             if self.hud.sound {
@@ -132,21 +134,13 @@ impl Stage for ProxyClimb {
         a.bind("fire", Control::Button(Pad::RightTrigger));
         a.bind("move", Control::Stick { right: false });
     }
-    fn preload(&mut self, assets: &mut volta::Preload) {
-        for &(name, bytes) in CLIPS {
-            assets.sound(name, bytes);
-        }
-    }
-    fn ready(&mut self, assets: &volta::Assets) -> Result<(), String> {
-        for &(name, _) in CLIPS {
-            self.sounds.insert(name, assets.sound(name)?);
-        }
+    fn graphics(&mut self, _: &volta::Assets) -> Result<(), String> {
         self.renderer = None;
         self.hud.reset_gpu();
         Ok(())
     }
-    fn autosave(&mut self) -> Option<&mut dyn SaveSlot> {
-        Some(&mut self.settings)
+    fn saves(&mut self, pass: &mut SavePass) {
+        pass.track(&mut self.settings)
     }
     fn active(&mut self, active: bool) {
         if !active {
@@ -161,13 +155,13 @@ impl Stage for ProxyClimb {
             self.advance(ctx, dt);
             return;
         }
-        let last = self.hud.mouse;
         self.hud.mouse = ctx.input.mouse_position();
         if ctx.input.frame_input().interrupted || ctx.input.key_pressed(Key::Escape) {
             self.pause();
             return;
         }
         if self.hud.paused {
+            ctx.input.actions.cancel_all();
             if self.hud.menu(ctx, &mut self.settings) {
                 self.locked = pointer::lock(true);
                 pointer::delta();
@@ -211,7 +205,7 @@ impl Stage for ProxyClimb {
             }
         }
         let frame = keys.frame_input();
-        let fired = keys.actions.held("fire") || keys.actions.pressed("fire");
+        let fired = keys.actions.down("fire");
         let stick = keys.actions.axis2("move");
         let tap = keys.actions.pressed("fire") && !self.trigger_blocked;
         if !fired {
@@ -220,14 +214,7 @@ impl Stage for ProxyClimb {
         if !locked && frame.buttons_pressed & 1 != 0 {
             self.locked = pointer::lock(true)
         }
-        let (x, y) = self.hud.mouse;
-        let (dx, dy) = if locked {
-            pointer::delta()
-        } else if frame.buttons_down & 2 != 0 {
-            (x - last.0, y - last.1)
-        } else {
-            (0., 0.)
-        };
+        let [dx, dy] = keys.mouse_look().to_array();
         let s = &mut self.sim;
         s.motion = self.settings.camera_motion;
         s.auto_jump = self.settings.auto_jump;
@@ -236,20 +223,15 @@ impl Stage for ProxyClimb {
         s.camera.pitch = (s.camera.pitch
             + dy * sensitivity * if self.settings.invert_y { -1. } else { 1. })
         .clamp(-0.42, 1.25);
-        s.camera.zoom = (s.camera.zoom - (frame.wheel * 0.1).clamp(-0.2, 0.2)).clamp(0.65, 1.7);
+        s.camera.zoom = (s.camera.zoom - (keys.scroll() * 0.1).clamp(-0.2, 0.2)).clamp(0.65, 1.7);
         s.input = Controls {
             forward: ((down(Key::W) as i32 - down(Key::S) as i32) as f32 - stick.y).clamp(-1., 1.),
             side: ((down(Key::D) as i32 - down(Key::A) as i32) as f32 + stick.x).clamp(-1., 1.),
             sprint: down(Key::LeftShift) || down(Key::RightShift),
-            space: keys.actions.held("jump") || keys.actions.pressed("jump"),
+            space: keys.actions.down("jump"),
             ctrl: down(Key::LeftControl) || down(Key::RightControl),
-            jump: s.input.jump || keys.actions.pressed("jump"),
-            descend: s.input.descend
-                || keys.actions.held("descend")
-                || keys.actions.pressed("descend"),
             fire: fired && !self.trigger_blocked,
-            interact: s.input.interact || keys.actions.pressed("interact"),
-            detonate: s.input.detonate || keys.actions.pressed("detonate"),
+            ..Controls::default()
         };
         // A press and release can both fit between 120 Hz ticks.
         if tap {
@@ -269,7 +251,18 @@ impl Stage for ProxyClimb {
         self.hud.draw(rc, &self.sim, &self.settings);
     }
 }
-fn start(saves: &Saves, now: u64) -> Result<ProxyClimb, String> {
+fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
+    let now = setup.now_ms;
+    let mut sounds = std::collections::HashMap::new();
+    for &(name, bytes) in CLIPS {
+        let mut sound = setup.sound(name, bytes)?;
+        if name == "hit" {
+            sound = sound.cooldown(0.025).random_pitch(0.97..1.03);
+        }
+        sounds.insert(name, sound);
+    }
+    let mut clock = volta::simulation::FixedStep::new(120, 12);
+    clock.budget = Some(std::time::Duration::from_millis(8));
     volta::shaped_text::configure_family(
         "en",
         "DejaVu Sans Mono",
@@ -285,13 +278,14 @@ fn start(saves: &Saves, now: u64) -> Result<ProxyClimb, String> {
         prefs.normalize();
         Ok(Some(prefs))
     };
-    #[cfg(not(target_arch = "wasm32"))]
-    let settings = saves.open_with("settings", Prefs::default, load)?;
     #[cfg(target_arch = "wasm32")]
-    let settings = {
-        let _ = saves;
-        volta::Storage::browser("proxy-climb.settings.v1").open_with(Prefs::default, load)?
-    };
+    if let Err(error) = setup.saves.adopt::<Prefs>(
+        "settings",
+        &volta::Storage::browser("proxy-climb.settings.v1"),
+    ) {
+        eprintln!("Cannot import old settings: {error}");
+    }
+    let settings = setup.saves.open_with("settings", Prefs::default, load)?;
     #[cfg(not(target_arch = "wasm32"))]
     let benchmark =
         std::env::args().any(|arg| matches!(arg.as_str(), "--benchmark" | "--benchmark-60"));
@@ -303,7 +297,7 @@ fn start(saves: &Saves, now: u64) -> Result<ProxyClimb, String> {
         #[cfg(not(target_arch = "wasm32"))]
         benchmark: benchmark.then(benchmark::Benchmark::default),
         sim,
-        sounds: Default::default(),
+        sounds,
         renderer: None,
         hud,
         #[cfg(not(target_arch = "wasm32"))]
@@ -311,7 +305,7 @@ fn start(saves: &Saves, now: u64) -> Result<ProxyClimb, String> {
         #[cfg(target_arch = "wasm32")]
         quality: settings.quality(),
         settings,
-        clock: volta::simulation::FixedStep::new(120, 12),
+        clock,
         locked: false,
         trigger_blocked: true,
     })

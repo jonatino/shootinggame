@@ -128,9 +128,7 @@ pub struct Sim {
     pub presented: Vec3,
     pub alpha: f32,
 }
-pub fn blend(rate: f32, dt: f32) -> f32 {
-    1. - (-rate * dt).exp()
-}
+pub use volta::math::damping as blend;
 pub fn smooth(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
@@ -351,7 +349,7 @@ impl Sim {
         // vertical lag on fast pull-ups and never damp the player's aim.
         let c = &mut self.camera;
         let wall = matches!(p.mode, Mode::Climb(_) | Mode::Vault(_));
-        c.wall_view += (f32::from(wall) - c.wall_view) * blend(12., dt);
+        c.wall_view = volta::math::damp(c.wall_view, f32::from(wall), 12., dt);
         let (dist, skip) = match p.mode {
             Mode::Drive(i) => (
                 if self.level.fleet[i].flight { 18. } else { 10. },
@@ -361,7 +359,7 @@ impl Sim {
         };
         let target = self.presented.y + 1.55 + c.wall_view * 0.38;
         c.focus_y = if (target - c.focus_y).abs() < 1. && (wall || p.grounded) {
-            (c.focus_y + (target - c.focus_y) * blend(20., dt)).clamp(target - 0.27, target + 0.27)
+            (volta::math::damp(c.focus_y, target, 20., dt)).clamp(target - 0.27, target + 0.27)
         } else {
             target
         };
@@ -412,7 +410,7 @@ impl Sim {
             far
         };
         let c = &mut self.camera;
-        c.distance = distance.min(c.distance + (distance - c.distance) * blend(10., dt));
+        c.distance = distance.min(volta::math::damp(c.distance, distance, 10., dt));
         c.shake_phase += dt;
         let t = c.shake_phase;
         c.pos = focus
@@ -431,7 +429,7 @@ impl Sim {
         } else {
             0.
         };
-        c.fov += (75. + 8. * sprint * self.motion - c.fov) * blend(8., dt);
+        c.fov = volta::math::damp(c.fov, 75. + 8. * sprint * self.motion, 8., dt);
         self.world.listener = c.pos;
         self.update_pose(dt);
         self.target = None;
