@@ -50,7 +50,18 @@ impl ProxyClimb {
         s.present(dt, step.alpha);
         for (sound, level) in s.world.sounds.drain(..) {
             if self.hud.sound {
-                ctx.audio.play(sound).volume(level)
+                match ctx.audio.sound(sound) {
+                    Ok(id) => ctx
+                        .audio
+                        .play(id)
+                        .priority(match sound {
+                            "kill" | "hurt" => 20,
+                            "explosion" | "cannon" => 10,
+                            _ => 0,
+                        })
+                        .volume(level),
+                    Err(error) => eprintln!("{error}"),
+                }
             }
         }
     }
@@ -64,6 +75,21 @@ impl ProxyClimb {
     }
 }
 impl Stage for ProxyClimb {
+    fn controls(&mut self, a: &mut volta::Actions) {
+        use volta::{Control, input_system::GamepadButton as Pad};
+        for (name, key, button) in [
+            ("jump", Key::Space, Pad::South),
+            ("interact", Key::E, Pad::West),
+            ("detonate", Key::F, Pad::North),
+            ("descend", Key::C, Pad::East),
+        ] {
+            a.bind(name, Control::Key(key));
+            a.bind(name, Control::Button(button));
+        }
+        a.bind("fire", Control::Mouse(0));
+        a.bind("fire", Control::Button(Pad::RightTrigger));
+        a.bind("move", Control::Stick { right: false });
+    }
     fn preload(&mut self, assets: &mut volta::Preload) {
         macro_rules! clips {
             ($($key:literal),*) => {
@@ -106,9 +132,10 @@ impl Stage for ProxyClimb {
             "pickup"
         );
     }
-    fn ready(&mut self, _: &volta::Assets) {
+    fn ready(&mut self, _: &volta::Assets) -> Result<(), String> {
         self.renderer = None;
-        self.hud.reset_gpu()
+        self.hud.reset_gpu();
+        Ok(())
     }
     fn autosave(&mut self) -> Option<&mut dyn SaveSlot> {
         Some(&mut self.settings)
@@ -158,6 +185,7 @@ impl Stage for ProxyClimb {
             self.hud.sound = !self.hud.sound
         }
         ctx.audio.mute(!self.hud.sound);
+        ctx.audio.set_effect_limit(48);
         let down = |k| keys.key_down(k) || keys.key_pressed(k);
         for (i, k) in [
             Key::Key1,
@@ -175,8 +203,9 @@ impl Stage for ProxyClimb {
             }
         }
         let frame = keys.frame_input();
-        let fired = (frame.buttons_down | frame.buttons_pressed) & 1 != 0;
-        let tap = frame.buttons_pressed & 1 != 0 && !self.trigger_blocked;
+        let fired = keys.actions.held("fire") || keys.actions.pressed("fire");
+        let stick = keys.actions.axis2("move");
+        let tap = keys.actions.pressed("fire") && !self.trigger_blocked;
         if !fired {
             self.trigger_blocked = false
         }
@@ -201,16 +230,18 @@ impl Stage for ProxyClimb {
         .clamp(-0.42, 1.25);
         s.camera.zoom = (s.camera.zoom - (frame.wheel * 0.1).clamp(-0.2, 0.2)).clamp(0.65, 1.7);
         s.input = Controls {
-            forward: (down(Key::W) as i32 - down(Key::S) as i32) as f32,
-            side: (down(Key::D) as i32 - down(Key::A) as i32) as f32,
+            forward: ((down(Key::W) as i32 - down(Key::S) as i32) as f32 - stick.y).clamp(-1., 1.),
+            side: ((down(Key::D) as i32 - down(Key::A) as i32) as f32 + stick.x).clamp(-1., 1.),
             sprint: down(Key::LeftShift) || down(Key::RightShift),
-            space: down(Key::Space),
+            space: keys.actions.held("jump") || keys.actions.pressed("jump"),
             ctrl: down(Key::LeftControl) || down(Key::RightControl),
-            jump: s.input.jump || keys.key_pressed(Key::Space),
-            descend: s.input.descend || down(Key::C),
+            jump: s.input.jump || keys.actions.pressed("jump"),
+            descend: s.input.descend
+                || keys.actions.held("descend")
+                || keys.actions.pressed("descend"),
             fire: fired && !self.trigger_blocked,
-            interact: s.input.interact || keys.key_pressed(Key::E),
-            detonate: s.input.detonate || keys.key_pressed(Key::F),
+            interact: s.input.interact || keys.actions.pressed("interact"),
+            detonate: s.input.detonate || keys.actions.pressed("detonate"),
         };
         // A press and release can both fit between 120 Hz ticks.
         if tap {
