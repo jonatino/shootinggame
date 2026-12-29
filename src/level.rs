@@ -10,6 +10,8 @@ pub struct Level {
     pub cube: usize,
     pub ball: usize,
     pub plane: usize,
+    /// First mesh of each thigh, knee pad, shin, boot and sole sequence.
+    pub leg_starts: [usize; 2],
     pub palette: Vec<[u8; 4]>,
     pub grids: Vec<Grid>,
     pub holds: Vec<Hold>,
@@ -25,7 +27,7 @@ pub struct Level {
 impl Level {
     pub fn load() -> Result<Self, String> {
         let mut json = Vec::new();
-        GzDecoder::new(&include_bytes!("../assets/city.json.gz")[..])
+        GzDecoder::new(&include_bytes!(concat!(env!("OUT_DIR"), "/city.json.gz"))[..])
             .read_to_end(&mut json)
             .map_err(|e| e.to_string())?;
         serde_json::from_slice(&json).map_err(|e| e.to_string())

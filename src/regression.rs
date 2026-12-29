@@ -1,5 +1,8 @@
-//! Deterministic CPU probes. Seeds and distances correspond to the original
-//! scenarios under tests/. No platform, pointer, audio device or GPU.
+//! Deterministic CPU scenarios. No platform, pointer, audio device or GPU.
+mod assets;
+mod dynamics;
+mod gameplay;
+
 use crate::game::*;
 use crate::level::*;
 use crate::voxel::*;

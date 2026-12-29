@@ -1,0 +1,4738 @@
+{
+  "cube": 0,
+  "ball": 1,
+  "plane": 2,
+  "leg_starts": [53, 58],
+  "grids": [
+    {
+      "id": 1,
+      "size": [
+        18,
+        28,
+        18
+      ],
+      "step": 0.56,
+      "origin": [
+        -5.04,
+        0,
+        -7.04
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.815789,
+      "explosive": null,
+      "name": "",
+      "offset": 0
+    },
+    {
+      "id": 2,
+      "size": [
+        13,
+        25,
+        5
+      ],
+      "step": 0.11,
+      "origin": [
+        -0.265,
+        14.995,
+        -2.275
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": false,
+      "loads": false,
+      "strength": 0.210526,
+      "explosive": null,
+      "name": "",
+      "offset": 9072
+    },
+    {
+      "id": 3,
+      "size": [
+        14,
+        18,
+        14
+      ],
+      "step": 0.56,
+      "origin": [
+        34.08,
+        0,
+        28.08
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.815789,
+      "explosive": null,
+      "name": "",
+      "offset": 10697
+    },
+    {
+      "id": 4,
+      "size": [
+        20,
+        19,
+        20
+      ],
+      "step": 0.34,
+      "origin": [
+        -35.4,
+        0,
+        24.6
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.815789,
+      "explosive": null,
+      "name": "",
+      "offset": 14225
+    },
+    {
+      "id": 5,
+      "size": [
+        19,
+        19,
+        19
+      ],
+      "step": 0.34,
+      "origin": [
+        24.77,
+        0,
+        -41.23
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.815789,
+      "explosive": null,
+      "name": "",
+      "offset": 21825
+    },
+    {
+      "id": 6,
+      "size": [
+        14,
+        13,
+        14
+      ],
+      "step": 0.56,
+      "origin": [
+        -45.92,
+        0,
+        -35.92
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.815789,
+      "explosive": null,
+      "name": "",
+      "offset": 28684
+    },
+    {
+      "id": 7,
+      "size": [
+        32,
+        44,
+        24
+      ],
+      "step": 0.25,
+      "origin": [
+        -17,
+        0,
+        -9
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": true,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 31232
+    },
+    {
+      "id": 8,
+      "size": [
+        40,
+        56,
+        32
+      ],
+      "step": 0.25,
+      "origin": [
+        6,
+        0,
+        -13
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": true,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 65024
+    },
+    {
+      "id": 9,
+      "size": [
+        36,
+        50,
+        28
+      ],
+      "step": 0.25,
+      "origin": [
+        30.5,
+        0,
+        1.5
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": true,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 136704
+    },
+    {
+      "id": 10,
+      "size": [
+        40,
+        54,
+        28
+      ],
+      "step": 0.25,
+      "origin": [
+        -35,
+        0,
+        -11.5
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": true,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 187104
+    },
+    {
+      "id": 11,
+      "size": [
+        32,
+        48,
+        32
+      ],
+      "step": 0.25,
+      "origin": [
+        -4,
+        0,
+        34
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": true,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 247584
+    },
+    {
+      "id": 12,
+      "size": [
+        44,
+        58,
+        28
+      ],
+      "step": 0.25,
+      "origin": [
+        12.5,
+        0,
+        -33.5
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": true,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 296736
+    },
+    {
+      "id": 13,
+      "size": [
+        48,
+        40,
+        36
+      ],
+      "step": 0.25,
+      "origin": [
+        6,
+        0,
+        4.5
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": true,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 368192
+    },
+    {
+      "id": 14,
+      "size": [
+        51,
+        2,
+        39
+      ],
+      "step": 0.25,
+      "origin": [
+        5.625,
+        0,
+        4.125
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 437312
+    },
+    {
+      "id": 15,
+      "size": [
+        45,
+        2,
+        39
+      ],
+      "step": 0.25,
+      "origin": [
+        6.375,
+        0.53,
+        4.125
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 441290
+    },
+    {
+      "id": 16,
+      "size": [
+        48,
+        60,
+        44
+      ],
+      "step": 0.5,
+      "origin": [
+        -70,
+        0,
+        -66
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": true,
+      "strength": 1.368421,
+      "explosive": null,
+      "name": "Northwest Spire tier 1",
+      "offset": 444800
+    },
+    {
+      "id": 17,
+      "size": [
+        40,
+        52,
+        36
+      ],
+      "step": 0.5,
+      "origin": [
+        -68,
+        30,
+        -64
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": false,
+      "loads": true,
+      "strength": 1.368421,
+      "explosive": null,
+      "name": "Northwest Spire tier 2",
+      "offset": 571520
+    },
+    {
+      "id": 18,
+      "size": [
+        30,
+        40,
+        28
+      ],
+      "step": 0.5,
+      "origin": [
+        -65.5,
+        56,
+        -62
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": false,
+      "loads": true,
+      "strength": 1.368421,
+      "explosive": null,
+      "name": "Northwest Spire tier 3",
+      "offset": 646400
+    },
+    {
+      "id": 19,
+      "size": [
+        14,
+        22,
+        14
+      ],
+      "step": 0.5,
+      "origin": [
+        -61.5,
+        76,
+        -58.5
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": false,
+      "loads": true,
+      "strength": 1.368421,
+      "explosive": null,
+      "name": "Northwest Spire tier 4",
+      "offset": 680000
+    },
+    {
+      "id": 20,
+      "size": [
+        52,
+        68,
+        36
+      ],
+      "step": 0.5,
+      "origin": [
+        49,
+        0,
+        -65
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": true,
+      "strength": 1.368421,
+      "explosive": null,
+      "name": "East Exchange tier 1",
+      "offset": 684312
+    },
+    {
+      "id": 21,
+      "size": [
+        42,
+        48,
+        30
+      ],
+      "step": 0.5,
+      "origin": [
+        51.5,
+        34,
+        -63.5
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": false,
+      "loads": true,
+      "strength": 1.368421,
+      "explosive": null,
+      "name": "East Exchange tier 2",
+      "offset": 811608
+    },
+    {
+      "id": 22,
+      "size": [
+        22,
+        24,
+        18
+      ],
+      "step": 0.5,
+      "origin": [
+        56.5,
+        58,
+        -60.5
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": false,
+      "loads": true,
+      "strength": 1.368421,
+      "explosive": null,
+      "name": "East Exchange tier 3",
+      "offset": 872088
+    },
+    {
+      "id": 23,
+      "size": [
+        44,
+        76,
+        44
+      ],
+      "step": 0.5,
+      "origin": [
+        59,
+        0,
+        45
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": true,
+      "strength": 1.368421,
+      "explosive": null,
+      "name": "Emerald Needle tier 1",
+      "offset": 881592
+    },
+    {
+      "id": 24,
+      "size": [
+        34,
+        60,
+        34
+      ],
+      "step": 0.5,
+      "origin": [
+        61.5,
+        38,
+        47.5
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": false,
+      "loads": true,
+      "strength": 1.368421,
+      "explosive": null,
+      "name": "Emerald Needle tier 2",
+      "offset": 1028728
+    },
+    {
+      "id": 25,
+      "size": [
+        22,
+        40,
+        22
+      ],
+      "step": 0.5,
+      "origin": [
+        64.5,
+        68,
+        50.5
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": false,
+      "loads": true,
+      "strength": 1.368421,
+      "explosive": null,
+      "name": "Emerald Needle tier 3",
+      "offset": 1098088
+    },
+    {
+      "id": 26,
+      "size": [
+        10,
+        20,
+        10
+      ],
+      "step": 0.5,
+      "origin": [
+        67.5,
+        88,
+        53.5
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": false,
+      "loads": true,
+      "strength": 1.368421,
+      "explosive": null,
+      "name": "Emerald Needle tier 4",
+      "offset": 1117448
+    },
+    {
+      "id": 27,
+      "size": [
+        56,
+        84,
+        32
+      ],
+      "step": 0.5,
+      "origin": [
+        -80,
+        0,
+        53
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": true,
+      "strength": 1.368421,
+      "explosive": null,
+      "name": "Westgate Tower tier 1",
+      "offset": 1119448
+    },
+    {
+      "id": 28,
+      "size": [
+        40,
+        46,
+        24
+      ],
+      "step": 0.5,
+      "origin": [
+        -76,
+        42,
+        55
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": false,
+      "loads": true,
+      "strength": 1.368421,
+      "explosive": null,
+      "name": "Westgate Tower tier 2",
+      "offset": 1269976
+    },
+    {
+      "id": 29,
+      "size": [
+        16,
+        20,
+        16
+      ],
+      "step": 0.5,
+      "origin": [
+        -70,
+        65,
+        57
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": false,
+      "loads": true,
+      "strength": 1.368421,
+      "explosive": null,
+      "name": "Westgate Tower tier 3",
+      "offset": 1314136
+    },
+    {
+      "id": 30,
+      "size": [
+        20,
+        43,
+        16
+      ],
+      "step": 0.15,
+      "origin": [
+        -7.5,
+        0,
+        3.8
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.236842,
+      "explosive": null,
+      "name": "",
+      "offset": 1319256
+    },
+    {
+      "id": 31,
+      "size": [
+        20,
+        43,
+        16
+      ],
+      "step": 0.15,
+      "origin": [
+        20.5,
+        0,
+        16.8
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.236842,
+      "explosive": null,
+      "name": "",
+      "offset": 1319256
+    },
+    {
+      "id": 32,
+      "size": [
+        20,
+        43,
+        16
+      ],
+      "step": 0.15,
+      "origin": [
+        -26.5,
+        0,
+        -23.2
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.236842,
+      "explosive": null,
+      "name": "",
+      "offset": 1319256
+    },
+    {
+      "id": 33,
+      "size": [
+        6,
+        6,
+        6
+      ],
+      "step": 0.191667,
+      "origin": [
+        4.425,
+        0,
+        1.425
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1333016
+    },
+    {
+      "id": 34,
+      "size": [
+        6,
+        6,
+        6
+      ],
+      "step": 0.191667,
+      "origin": [
+        5.725,
+        0,
+        1.825
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1333016
+    },
+    {
+      "id": 35,
+      "size": [
+        6,
+        6,
+        6
+      ],
+      "step": 0.191667,
+      "origin": [
+        5.025,
+        1.15,
+        1.625
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1333016
+    },
+    {
+      "id": 36,
+      "size": [
+        6,
+        6,
+        6
+      ],
+      "step": 0.2,
+      "origin": [
+        -4.6,
+        0,
+        -10.6
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1333016
+    },
+    {
+      "id": 37,
+      "size": [
+        6,
+        6,
+        6
+      ],
+      "step": 0.2,
+      "origin": [
+        -3.3,
+        0,
+        -11
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1333016
+    },
+    {
+      "id": 38,
+      "size": [
+        6,
+        6,
+        6
+      ],
+      "step": 0.2,
+      "origin": [
+        -4,
+        1.2,
+        -10.8
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1333016
+    },
+    {
+      "id": 39,
+      "size": [
+        6,
+        6,
+        6
+      ],
+      "step": 0.183333,
+      "origin": [
+        -9.55,
+        0,
+        9.45
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1333016
+    },
+    {
+      "id": 40,
+      "size": [
+        6,
+        6,
+        6
+      ],
+      "step": 0.2,
+      "origin": [
+        19.4,
+        0,
+        29.4
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1333016
+    },
+    {
+      "id": 41,
+      "size": [
+        6,
+        6,
+        6
+      ],
+      "step": 0.2,
+      "origin": [
+        20.8,
+        0,
+        29.7
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1333016
+    },
+    {
+      "id": 42,
+      "size": [
+        6,
+        6,
+        6
+      ],
+      "step": 0.2,
+      "origin": [
+        20.1,
+        1.2,
+        29.55
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1333016
+    },
+    {
+      "id": 43,
+      "size": [
+        6,
+        6,
+        6
+      ],
+      "step": 0.2,
+      "origin": [
+        -22.6,
+        0,
+        11.4
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1333016
+    },
+    {
+      "id": 44,
+      "size": [
+        6,
+        6,
+        6
+      ],
+      "step": 0.2,
+      "origin": [
+        -21.2,
+        0,
+        11.8
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1333016
+    },
+    {
+      "id": 45,
+      "size": [
+        7,
+        7,
+        7
+      ],
+      "step": 0.2,
+      "origin": [
+        7.3,
+        0,
+        -25.7
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1333232
+    },
+    {
+      "id": 46,
+      "size": [
+        7,
+        7,
+        7
+      ],
+      "step": 0.2,
+      "origin": [
+        7.95,
+        1.3,
+        -25.7
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1333232
+    },
+    {
+      "id": 47,
+      "size": [
+        20,
+        12,
+        14
+      ],
+      "step": 0.18,
+      "origin": [
+        -16.8,
+        -0.490488,
+        13.74
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.236842,
+      "explosive": null,
+      "name": "",
+      "offset": 1333575
+    },
+    {
+      "id": 48,
+      "size": [
+        20,
+        12,
+        14
+      ],
+      "step": 0.18,
+      "origin": [
+        23.2,
+        -0.490488,
+        -11.26
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.236842,
+      "explosive": null,
+      "name": "",
+      "offset": 1336935
+    },
+    {
+      "id": 49,
+      "size": [
+        25,
+        5,
+        2
+      ],
+      "step": 0.14,
+      "origin": [
+        -1.75,
+        0.225,
+        11.86
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.2,
+      "explosive": null,
+      "name": "",
+      "offset": 1340295
+    },
+    {
+      "id": 50,
+      "size": [
+        2,
+        5,
+        20
+      ],
+      "step": 0.14,
+      "origin": [
+        14.86,
+        0.225,
+        3.6
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.2,
+      "explosive": null,
+      "name": "",
+      "offset": 1340545
+    },
+    {
+      "id": 51,
+      "size": [
+        25,
+        5,
+        2
+      ],
+      "step": 0.14,
+      "origin": [
+        -13.75,
+        0.225,
+        17.86
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.2,
+      "explosive": null,
+      "name": "",
+      "offset": 1340295
+    },
+    {
+      "id": 52,
+      "size": [
+        12,
+        5,
+        12
+      ],
+      "step": 0.14,
+      "origin": [
+        19.16,
+        0.225,
+        19.16
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.2,
+      "explosive": null,
+      "name": "",
+      "offset": 1340745
+    },
+    {
+      "id": 53,
+      "size": [
+        2,
+        5,
+        20
+      ],
+      "step": 0.14,
+      "origin": [
+        -25.14,
+        0.225,
+        -1.4
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.2,
+      "explosive": null,
+      "name": "",
+      "offset": 1340545
+    },
+    {
+      "id": 54,
+      "size": [
+        15,
+        6,
+        15
+      ],
+      "step": 0.276923,
+      "origin": [
+        -19.076923,
+        0,
+        6.923077
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.815789,
+      "explosive": null,
+      "name": "",
+      "offset": 1341465
+    },
+    {
+      "id": 55,
+      "size": [
+        15,
+        6,
+        15
+      ],
+      "step": 0.338462,
+      "origin": [
+        15.461538,
+        0,
+        -3.538462
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.815789,
+      "explosive": null,
+      "name": "",
+      "offset": 1342815
+    },
+    {
+      "id": 56,
+      "size": [
+        14,
+        5,
+        14
+      ],
+      "step": 0.24,
+      "origin": [
+        -4.68,
+        0,
+        15.32
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.815789,
+      "explosive": null,
+      "name": "",
+      "offset": 1344165
+    },
+    {
+      "id": 57,
+      "size": [
+        15,
+        6,
+        15
+      ],
+      "step": 0.246154,
+      "origin": [
+        43.153846,
+        0,
+        10.153846
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.815789,
+      "explosive": null,
+      "name": "",
+      "offset": 1345145
+    },
+    {
+      "id": 58,
+      "size": [
+        15,
+        6,
+        15
+      ],
+      "step": 0.292308,
+      "origin": [
+        -52.192308,
+        0,
+        12.807692
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.815789,
+      "explosive": null,
+      "name": "",
+      "offset": 1346495
+    },
+    {
+      "id": 59,
+      "size": [
+        15,
+        6,
+        15
+      ],
+      "step": 0.307692,
+      "origin": [
+        9.692308,
+        0,
+        42.692308
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.815789,
+      "explosive": null,
+      "name": "",
+      "offset": 1347845
+    },
+    {
+      "id": 60,
+      "size": [
+        20,
+        21,
+        17
+      ],
+      "step": 0.13,
+      "origin": [
+        -4.3,
+        0,
+        11.895
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.223684,
+      "explosive": null,
+      "name": "",
+      "offset": 1349195
+    },
+    {
+      "id": 61,
+      "size": [
+        20,
+        21,
+        17
+      ],
+      "step": 0.13,
+      "origin": [
+        1.7,
+        0,
+        14.895
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.223684,
+      "explosive": null,
+      "name": "",
+      "offset": 1349195
+    },
+    {
+      "id": 62,
+      "size": [
+        20,
+        21,
+        17
+      ],
+      "step": 0.13,
+      "origin": [
+        -21.3,
+        0,
+        3.895
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.223684,
+      "explosive": null,
+      "name": "",
+      "offset": 1349195
+    },
+    {
+      "id": 63,
+      "size": [
+        20,
+        21,
+        17
+      ],
+      "step": 0.13,
+      "origin": [
+        23.7,
+        0,
+        23.895
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 0.223684,
+      "explosive": null,
+      "name": "",
+      "offset": 1349195
+    },
+    {
+      "id": 234,
+      "size": [
+        19,
+        26,
+        19
+      ],
+      "step": 0.2,
+      "origin": [
+        -9.9,
+        0,
+        -22.9
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1356335
+    },
+    {
+      "id": 235,
+      "size": [
+        17,
+        23,
+        17
+      ],
+      "step": 0.2,
+      "origin": [
+        26.3,
+        0,
+        11.3
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1365721
+    },
+    {
+      "id": 236,
+      "size": [
+        21,
+        29,
+        21
+      ],
+      "step": 0.2,
+      "origin": [
+        -26.1,
+        0,
+        31.9
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1372368
+    },
+    {
+      "id": 237,
+      "size": [
+        18,
+        24,
+        18
+      ],
+      "step": 0.2,
+      "origin": [
+        6.2,
+        0,
+        29.2
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1385157
+    },
+    {
+      "id": 238,
+      "size": [
+        20,
+        27,
+        20
+      ],
+      "step": 0.2,
+      "origin": [
+        40,
+        0,
+        -20
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1392933
+    },
+    {
+      "id": 239,
+      "size": [
+        18,
+        24,
+        18
+      ],
+      "step": 0.2,
+      "origin": [
+        -40.8,
+        0,
+        -16.8
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1385157
+    },
+    {
+      "id": 240,
+      "size": [
+        22,
+        30,
+        22
+      ],
+      "step": 0.2,
+      "origin": [
+        31.8,
+        0,
+        42.8
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1403733
+    },
+    {
+      "id": 241,
+      "size": [
+        19,
+        26,
+        19
+      ],
+      "step": 0.2,
+      "origin": [
+        -13.9,
+        0,
+        -32.9
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": true,
+      "anchor": true,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1356335
+    },
+    {
+      "id": 65,
+      "size": [
+        8,
+        14,
+        3
+      ],
+      "step": 0.125,
+      "origin": [
+        -16.599997,
+        0.245844,
+        -8.690004
+      ],
+      "rot": [
+        -1.5e-05,
+        -2e-06,
+        -1e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1418253
+    },
+    {
+      "id": 67,
+      "size": [
+        12,
+        6,
+        7
+      ],
+      "step": 0.125,
+      "origin": [
+        -15.45,
+        0.245827,
+        -6.137502
+      ],
+      "rot": [
+        -1e-06,
+        0,
+        1e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1418589
+    },
+    {
+      "id": 69,
+      "size": [
+        4,
+        7,
+        4
+      ],
+      "step": 0.125,
+      "origin": [
+        -13.8,
+        0.245831,
+        -5.95
+      ],
+      "rot": [
+        3e-06,
+        0,
+        -1e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1419093
+    },
+    {
+      "id": 71,
+      "size": [
+        6,
+        7,
+        6
+      ],
+      "step": 0.125,
+      "origin": [
+        -12.75,
+        0.245828,
+        -8.69
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1419205
+    },
+    {
+      "id": 73,
+      "size": [
+        6,
+        14,
+        6
+      ],
+      "step": 0.125,
+      "origin": [
+        -11.849998,
+        0.245837,
+        -8.690002
+      ],
+      "rot": [
+        -3e-06,
+        -1e-06,
+        -4e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1419457
+    },
+    {
+      "id": 75,
+      "size": [
+        10,
+        4,
+        16
+      ],
+      "step": 0.125,
+      "origin": [
+        -16.6,
+        3.245828,
+        -8.69
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1419961
+    },
+    {
+      "id": 77,
+      "size": [
+        4,
+        5,
+        4
+      ],
+      "step": 0.125,
+      "origin": [
+        -15.2,
+        3.245828,
+        -8.69
+      ],
+      "rot": [
+        1e-06,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1420601
+    },
+    {
+      "id": 79,
+      "size": [
+        8,
+        14,
+        3
+      ],
+      "step": 0.125,
+      "origin": [
+        8.050003,
+        0.245845,
+        -12.690004
+      ],
+      "rot": [
+        -1.4e-05,
+        -2e-06,
+        -1e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1418253
+    },
+    {
+      "id": 81,
+      "size": [
+        12,
+        6,
+        7
+      ],
+      "step": 0.125,
+      "origin": [
+        9.2,
+        0.245827,
+        -9.137502
+      ],
+      "rot": [
+        -1e-06,
+        0,
+        1e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1418589
+    },
+    {
+      "id": 83,
+      "size": [
+        6,
+        7,
+        6
+      ],
+      "step": 0.125,
+      "origin": [
+        11.25,
+        0.245828,
+        -12.69
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1419205
+    },
+    {
+      "id": 85,
+      "size": [
+        6,
+        14,
+        6
+      ],
+      "step": 0.125,
+      "origin": [
+        12.150002,
+        0.245837,
+        -12.690002
+      ],
+      "rot": [
+        -3e-06,
+        -1e-06,
+        -4e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1419457
+    },
+    {
+      "id": 87,
+      "size": [
+        4,
+        7,
+        4
+      ],
+      "step": 0.125,
+      "origin": [
+        13.05,
+        0.245831,
+        -8.95
+      ],
+      "rot": [
+        3e-06,
+        0,
+        -1e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1420681
+    },
+    {
+      "id": 89,
+      "size": [
+        10,
+        4,
+        16
+      ],
+      "step": 0.125,
+      "origin": [
+        8.05,
+        3.245828,
+        -12.69
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1420793
+    },
+    {
+      "id": 91,
+      "size": [
+        4,
+        5,
+        4
+      ],
+      "step": 0.125,
+      "origin": [
+        9.45,
+        3.245828,
+        -12.69
+      ],
+      "rot": [
+        1e-06,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1420601
+    },
+    {
+      "id": 93,
+      "size": [
+        16,
+        7,
+        7
+      ],
+      "step": 0.125,
+      "origin": [
+        11.25,
+        3.245828,
+        -12.69
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1421433
+    },
+    {
+      "id": 95,
+      "size": [
+        8,
+        4,
+        5
+      ],
+      "step": 0.125,
+      "origin": [
+        13.4,
+        3.245828,
+        -9.0125
+      ],
+      "rot": [
+        -1e-06,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1422217
+    },
+    {
+      "id": 97,
+      "size": [
+        10,
+        4,
+        16
+      ],
+      "step": 0.125,
+      "origin": [
+        8.05,
+        6.245828,
+        -12.69
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1420793
+    },
+    {
+      "id": 99,
+      "size": [
+        4,
+        5,
+        4
+      ],
+      "step": 0.125,
+      "origin": [
+        9.45,
+        6.245828,
+        -12.69
+      ],
+      "rot": [
+        1e-06,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1420601
+    },
+    {
+      "id": 101,
+      "size": [
+        16,
+        7,
+        7
+      ],
+      "step": 0.125,
+      "origin": [
+        11.25,
+        6.245828,
+        -12.69
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1421433
+    },
+    {
+      "id": 103,
+      "size": [
+        8,
+        4,
+        5
+      ],
+      "step": 0.125,
+      "origin": [
+        13.4,
+        6.245828,
+        -9.0125
+      ],
+      "rot": [
+        -1e-06,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1422217
+    },
+    {
+      "id": 105,
+      "size": [
+        8,
+        14,
+        3
+      ],
+      "step": 0.125,
+      "origin": [
+        32.550003,
+        0.245844,
+        1.809995
+      ],
+      "rot": [
+        -1.5e-05,
+        -2e-06,
+        -1e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1418253
+    },
+    {
+      "id": 107,
+      "size": [
+        6,
+        7,
+        6
+      ],
+      "step": 0.125,
+      "origin": [
+        35.25,
+        0.245828,
+        1.81
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1419205
+    },
+    {
+      "id": 109,
+      "size": [
+        6,
+        14,
+        6
+      ],
+      "step": 0.125,
+      "origin": [
+        36.150002,
+        0.245837,
+        1.809998
+      ],
+      "rot": [
+        -3e-06,
+        -1e-06,
+        -4e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1419457
+    },
+    {
+      "id": 111,
+      "size": [
+        4,
+        7,
+        4
+      ],
+      "step": 0.125,
+      "origin": [
+        37.05,
+        0.245831,
+        5.05
+      ],
+      "rot": [
+        3e-06,
+        0,
+        -1e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1422377
+    },
+    {
+      "id": 113,
+      "size": [
+        10,
+        4,
+        16
+      ],
+      "step": 0.125,
+      "origin": [
+        32.55,
+        3.245828,
+        1.81
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1422489
+    },
+    {
+      "id": 115,
+      "size": [
+        4,
+        5,
+        4
+      ],
+      "step": 0.125,
+      "origin": [
+        33.95,
+        3.245828,
+        1.81
+      ],
+      "rot": [
+        1e-06,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1420601
+    },
+    {
+      "id": 117,
+      "size": [
+        16,
+        7,
+        7
+      ],
+      "step": 0.125,
+      "origin": [
+        35.25,
+        3.245828,
+        1.81
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1423129
+    },
+    {
+      "id": 119,
+      "size": [
+        8,
+        4,
+        5
+      ],
+      "step": 0.125,
+      "origin": [
+        37.4,
+        3.245828,
+        4.9875
+      ],
+      "rot": [
+        -1e-06,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1422217
+    },
+    {
+      "id": 121,
+      "size": [
+        8,
+        14,
+        3
+      ],
+      "step": 0.125,
+      "origin": [
+        -34.599997,
+        0.245845,
+        -11.190004
+      ],
+      "rot": [
+        -1.4e-05,
+        -2e-06,
+        -1e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1418253
+    },
+    {
+      "id": 123,
+      "size": [
+        12,
+        6,
+        7
+      ],
+      "step": 0.125,
+      "origin": [
+        -33.45,
+        0.245827,
+        -8.137502
+      ],
+      "rot": [
+        -1e-06,
+        0,
+        1e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1418589
+    },
+    {
+      "id": 125,
+      "size": [
+        4,
+        7,
+        4
+      ],
+      "step": 0.125,
+      "origin": [
+        -31.8,
+        0.245831,
+        -7.95
+      ],
+      "rot": [
+        3e-06,
+        0,
+        -1e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1423913
+    },
+    {
+      "id": 127,
+      "size": [
+        6,
+        7,
+        6
+      ],
+      "step": 0.125,
+      "origin": [
+        -29.75,
+        0.245828,
+        -11.19
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1419205
+    },
+    {
+      "id": 129,
+      "size": [
+        6,
+        14,
+        6
+      ],
+      "step": 0.125,
+      "origin": [
+        -28.849998,
+        0.245837,
+        -11.190002
+      ],
+      "rot": [
+        -3e-06,
+        -1e-06,
+        -4e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1419457
+    },
+    {
+      "id": 131,
+      "size": [
+        4,
+        7,
+        4
+      ],
+      "step": 0.125,
+      "origin": [
+        -27.95,
+        0.245831,
+        -7.95
+      ],
+      "rot": [
+        3e-06,
+        0,
+        -1e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1423913
+    },
+    {
+      "id": 133,
+      "size": [
+        10,
+        4,
+        16
+      ],
+      "step": 0.125,
+      "origin": [
+        -34.6,
+        3.245828,
+        -11.19
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1424025
+    },
+    {
+      "id": 135,
+      "size": [
+        4,
+        5,
+        4
+      ],
+      "step": 0.125,
+      "origin": [
+        -33.2,
+        3.245828,
+        -11.19
+      ],
+      "rot": [
+        1e-06,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1420601
+    },
+    {
+      "id": 137,
+      "size": [
+        16,
+        7,
+        7
+      ],
+      "step": 0.125,
+      "origin": [
+        -29.75,
+        3.245828,
+        -11.19
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1424665
+    },
+    {
+      "id": 139,
+      "size": [
+        10,
+        4,
+        16
+      ],
+      "step": 0.125,
+      "origin": [
+        -34.6,
+        6.245828,
+        -11.19
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1424025
+    },
+    {
+      "id": 141,
+      "size": [
+        4,
+        5,
+        4
+      ],
+      "step": 0.125,
+      "origin": [
+        -33.2,
+        6.245828,
+        -11.19
+      ],
+      "rot": [
+        1e-06,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1420601
+    },
+    {
+      "id": 143,
+      "size": [
+        16,
+        7,
+        7
+      ],
+      "step": 0.125,
+      "origin": [
+        -29.75,
+        6.245828,
+        -11.19
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1424665
+    },
+    {
+      "id": 145,
+      "size": [
+        8,
+        14,
+        3
+      ],
+      "step": 0.125,
+      "origin": [
+        -3.599998,
+        0.245843,
+        41.314995
+      ],
+      "rot": [
+        -1.6e-05,
+        -2e-06,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1418253
+    },
+    {
+      "id": 147,
+      "size": [
+        12,
+        6,
+        7
+      ],
+      "step": 0.125,
+      "origin": [
+        -2.45,
+        0.245827,
+        37.2625
+      ],
+      "rot": [
+        -1e-06,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1418589
+    },
+    {
+      "id": 149,
+      "size": [
+        4,
+        7,
+        4
+      ],
+      "step": 0.125,
+      "origin": [
+        -0.8,
+        0.245831,
+        37.45
+      ],
+      "rot": [
+        3e-06,
+        0,
+        -1e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1425449
+    },
+    {
+      "id": 151,
+      "size": [
+        6,
+        7,
+        6
+      ],
+      "step": 0.125,
+      "origin": [
+        0.257571,
+        0.234957,
+        40.945286
+      ],
+      "rot": [
+        -0.006147,
+        -0.000213,
+        0.008135,
+        0.999948
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1419205
+    },
+    {
+      "id": 153,
+      "size": [
+        6,
+        14,
+        6
+      ],
+      "step": 0.125,
+      "origin": [
+        1.150002,
+        0.245837,
+        40.939998
+      ],
+      "rot": [
+        -3e-06,
+        -1e-06,
+        -4e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1419457
+    },
+    {
+      "id": 155,
+      "size": [
+        4,
+        7,
+        4
+      ],
+      "step": 0.125,
+      "origin": [
+        2.05,
+        0.245831,
+        37.45
+      ],
+      "rot": [
+        3e-06,
+        0,
+        -1e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1425449
+    },
+    {
+      "id": 157,
+      "size": [
+        10,
+        4,
+        16
+      ],
+      "step": 0.125,
+      "origin": [
+        -3.6,
+        3.245828,
+        39.69
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1425561
+    },
+    {
+      "id": 159,
+      "size": [
+        4,
+        5,
+        4
+      ],
+      "step": 0.125,
+      "origin": [
+        -2.2,
+        3.245828,
+        41.19
+      ],
+      "rot": [
+        1e-06,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1420601
+    },
+    {
+      "id": 161,
+      "size": [
+        16,
+        7,
+        7
+      ],
+      "step": 0.125,
+      "origin": [
+        0.25,
+        3.245828,
+        40.815
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1426201
+    },
+    {
+      "id": 163,
+      "size": [
+        8,
+        4,
+        5
+      ],
+      "step": 0.125,
+      "origin": [
+        2.4,
+        3.245828,
+        37.3875
+      ],
+      "rot": [
+        -1e-06,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1422217
+    },
+    {
+      "id": 165,
+      "size": [
+        8,
+        14,
+        3
+      ],
+      "step": 0.125,
+      "origin": [
+        12.900003,
+        0.245845,
+        -33.190004
+      ],
+      "rot": [
+        -1.2e-05,
+        -2e-06,
+        -1e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1418253
+    },
+    {
+      "id": 167,
+      "size": [
+        12,
+        6,
+        7
+      ],
+      "step": 0.125,
+      "origin": [
+        14.05,
+        0.245827,
+        -30.137502
+      ],
+      "rot": [
+        -1e-06,
+        0,
+        1e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1418589
+    },
+    {
+      "id": 169,
+      "size": [
+        4,
+        7,
+        4
+      ],
+      "step": 0.125,
+      "origin": [
+        15.7,
+        0.245831,
+        -29.95
+      ],
+      "rot": [
+        3e-06,
+        0,
+        -1e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1419093
+    },
+    {
+      "id": 171,
+      "size": [
+        6,
+        7,
+        6
+      ],
+      "step": 0.125,
+      "origin": [
+        18.25,
+        0.245828,
+        -33.19
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1419205
+    },
+    {
+      "id": 173,
+      "size": [
+        6,
+        14,
+        6
+      ],
+      "step": 0.125,
+      "origin": [
+        19.150002,
+        0.245836,
+        -33.190001
+      ],
+      "rot": [
+        -3e-06,
+        -1e-06,
+        -4e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1419457
+    },
+    {
+      "id": 175,
+      "size": [
+        4,
+        7,
+        4
+      ],
+      "step": 0.125,
+      "origin": [
+        20.05,
+        0.245831,
+        -29.95
+      ],
+      "rot": [
+        3e-06,
+        0,
+        -1e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1419093
+    },
+    {
+      "id": 177,
+      "size": [
+        10,
+        4,
+        16
+      ],
+      "step": 0.125,
+      "origin": [
+        12.9,
+        3.245828,
+        -33.19
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1419961
+    },
+    {
+      "id": 179,
+      "size": [
+        4,
+        5,
+        4
+      ],
+      "step": 0.125,
+      "origin": [
+        14.3,
+        3.245828,
+        -33.19
+      ],
+      "rot": [
+        1e-06,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1420601
+    },
+    {
+      "id": 181,
+      "size": [
+        16,
+        7,
+        7
+      ],
+      "step": 0.125,
+      "origin": [
+        18.25,
+        3.245828,
+        -33.19
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1426985
+    },
+    {
+      "id": 183,
+      "size": [
+        8,
+        4,
+        5
+      ],
+      "step": 0.125,
+      "origin": [
+        20.4,
+        3.245828,
+        -30.0125
+      ],
+      "rot": [
+        -1e-06,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1422217
+    },
+    {
+      "id": 185,
+      "size": [
+        10,
+        4,
+        16
+      ],
+      "step": 0.125,
+      "origin": [
+        12.9,
+        6.245828,
+        -33.19
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1419961
+    },
+    {
+      "id": 187,
+      "size": [
+        4,
+        5,
+        4
+      ],
+      "step": 0.125,
+      "origin": [
+        14.3,
+        6.245828,
+        -33.19
+      ],
+      "rot": [
+        1e-06,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1420601
+    },
+    {
+      "id": 189,
+      "size": [
+        16,
+        7,
+        7
+      ],
+      "step": 0.125,
+      "origin": [
+        18.25,
+        6.245828,
+        -33.19
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1426985
+    },
+    {
+      "id": 191,
+      "size": [
+        8,
+        4,
+        5
+      ],
+      "step": 0.125,
+      "origin": [
+        20.4,
+        6.245828,
+        -30.0125
+      ],
+      "rot": [
+        -1e-06,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": null,
+      "name": "",
+      "offset": 1422217
+    },
+    {
+      "id": 193,
+      "size": [
+        6,
+        9,
+        6
+      ],
+      "step": 0.1,
+      "origin": [
+        -17.9,
+        -0.004172,
+        -2.6
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 2.8,
+        "power": 1.1,
+        "impulse": 1.3,
+        "fire": 0.75
+      },
+      "name": "",
+      "offset": 1427769
+    },
+    {
+      "id": 195,
+      "size": [
+        6,
+        9,
+        6
+      ],
+      "step": 0.1,
+      "origin": [
+        -17.9,
+        -0.004172,
+        -1.9
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 2.8,
+        "power": 1.1,
+        "impulse": 1.3,
+        "fire": 0.75
+      },
+      "name": "",
+      "offset": 1427769
+    },
+    {
+      "id": 197,
+      "size": [
+        6,
+        9,
+        6
+      ],
+      "step": 0.1,
+      "origin": [
+        -17.2,
+        -0.004172,
+        -2.3
+      ],
+      "rot": [
+        0,
+        0,
+        -1e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 2.8,
+        "power": 1.1,
+        "impulse": 1.3,
+        "fire": 0.75
+      },
+      "name": "",
+      "offset": 1427769
+    },
+    {
+      "id": 199,
+      "size": [
+        6,
+        9,
+        6
+      ],
+      "step": 0.1,
+      "origin": [
+        16.5,
+        -0.004172,
+        -4.6
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 2.8,
+        "power": 1.1,
+        "impulse": 1.3,
+        "fire": 0.75
+      },
+      "name": "",
+      "offset": 1427769
+    },
+    {
+      "id": 201,
+      "size": [
+        6,
+        9,
+        6
+      ],
+      "step": 0.1,
+      "origin": [
+        16.6,
+        -0.004172,
+        -3.9
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 2.8,
+        "power": 1.1,
+        "impulse": 1.3,
+        "fire": 0.75
+      },
+      "name": "",
+      "offset": 1427769
+    },
+    {
+      "id": 203,
+      "size": [
+        6,
+        9,
+        6
+      ],
+      "step": 0.1,
+      "origin": [
+        -24.6,
+        -0.004172,
+        -4.1
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 2.8,
+        "power": 1.1,
+        "impulse": 1.3,
+        "fire": 0.75
+      },
+      "name": "",
+      "offset": 1427769
+    },
+    {
+      "id": 205,
+      "size": [
+        6,
+        9,
+        6
+      ],
+      "step": 0.1,
+      "origin": [
+        -26.3,
+        -0.004172,
+        52.7
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 2.8,
+        "power": 1.1,
+        "impulse": 1.3,
+        "fire": 0.75
+      },
+      "name": "",
+      "offset": 1427769
+    },
+    {
+      "id": 207,
+      "size": [
+        6,
+        9,
+        6
+      ],
+      "step": 0.1,
+      "origin": [
+        -25.6,
+        -0.004172,
+        53.1
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 2.8,
+        "power": 1.1,
+        "impulse": 1.3,
+        "fire": 0.75
+      },
+      "name": "",
+      "offset": 1427769
+    },
+    {
+      "id": 209,
+      "size": [
+        6,
+        9,
+        6
+      ],
+      "step": 0.1,
+      "origin": [
+        24.7,
+        -0.004172,
+        48.7
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 2.8,
+        "power": 1.1,
+        "impulse": 1.3,
+        "fire": 0.75
+      },
+      "name": "",
+      "offset": 1427769
+    },
+    {
+      "id": 211,
+      "size": [
+        6,
+        9,
+        6
+      ],
+      "step": 0.1,
+      "origin": [
+        25.3,
+        -0.004172,
+        49.2
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 2.8,
+        "power": 1.1,
+        "impulse": 1.3,
+        "fire": 0.75
+      },
+      "name": "",
+      "offset": 1427769
+    },
+    {
+      "id": 213,
+      "size": [
+        6,
+        9,
+        6
+      ],
+      "step": 0.1,
+      "origin": [
+        -45.4,
+        -0.004172,
+        -43.3
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 2.8,
+        "power": 1.1,
+        "impulse": 1.3,
+        "fire": 0.75
+      },
+      "name": "",
+      "offset": 1427769
+    },
+    {
+      "id": 215,
+      "size": [
+        6,
+        9,
+        6
+      ],
+      "step": 0.1,
+      "origin": [
+        -44.7,
+        -0.004172,
+        -43.7
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 2.8,
+        "power": 1.1,
+        "impulse": 1.3,
+        "fire": 0.75
+      },
+      "name": "",
+      "offset": 1427769
+    },
+    {
+      "id": 217,
+      "size": [
+        6,
+        9,
+        6
+      ],
+      "step": 0.1,
+      "origin": [
+        49.7,
+        -0.004172,
+        -45.3
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 2.8,
+        "power": 1.1,
+        "impulse": 1.3,
+        "fire": 0.75
+      },
+      "name": "",
+      "offset": 1427769
+    },
+    {
+      "id": 219,
+      "size": [
+        6,
+        9,
+        6
+      ],
+      "step": 0.1,
+      "origin": [
+        50.3,
+        -0.004172,
+        -44.7
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 2.8,
+        "power": 1.1,
+        "impulse": 1.3,
+        "fire": 0.75
+      },
+      "name": "",
+      "offset": 1427769
+    },
+    {
+      "id": 221,
+      "size": [
+        6,
+        9,
+        6
+      ],
+      "step": 0.1,
+      "origin": [
+        56.7,
+        -0.004172,
+        44.7
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 2.8,
+        "power": 1.1,
+        "impulse": 1.3,
+        "fire": 0.75
+      },
+      "name": "",
+      "offset": 1427769
+    },
+    {
+      "id": 223,
+      "size": [
+        6,
+        9,
+        6
+      ],
+      "step": 0.1,
+      "origin": [
+        -55.3,
+        -0.004172,
+        46.7
+      ],
+      "rot": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 2.8,
+        "power": 1.1,
+        "impulse": 1.3,
+        "fire": 0.75
+      },
+      "name": "",
+      "offset": 1427769
+    },
+    {
+      "id": 225,
+      "size": [
+        5,
+        13,
+        5
+      ],
+      "step": 0.1,
+      "origin": [
+        0.349995,
+        -0.004166,
+        12.150006
+      ],
+      "rot": [
+        -4e-06,
+        7e-06,
+        8e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 3.4,
+        "power": 1.2,
+        "impulse": 1.6,
+        "fire": 0.85
+      },
+      "name": "",
+      "offset": 1428093
+    },
+    {
+      "id": 227,
+      "size": [
+        5,
+        13,
+        5
+      ],
+      "step": 0.1,
+      "origin": [
+        -7.850005,
+        -0.00416,
+        6.650004
+      ],
+      "rot": [
+        4e-06,
+        6e-06,
+        1e-05,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 3.4,
+        "power": 1.2,
+        "impulse": 1.6,
+        "fire": 0.85
+      },
+      "name": "",
+      "offset": 1428093
+    },
+    {
+      "id": 229,
+      "size": [
+        5,
+        13,
+        5
+      ],
+      "step": 0.1,
+      "origin": [
+        23.350002,
+        -0.004166,
+        16.149999
+      ],
+      "rot": [
+        -7e-06,
+        1e-06,
+        0,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 3.4,
+        "power": 1.2,
+        "impulse": 1.6,
+        "fire": 0.85
+      },
+      "name": "",
+      "offset": 1428093
+    },
+    {
+      "id": 231,
+      "size": [
+        5,
+        13,
+        5
+      ],
+      "step": 0.1,
+      "origin": [
+        30.749999,
+        -0.004162,
+        -2.249998
+      ],
+      "rot": [
+        -6e-06,
+        4e-06,
+        -2e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 3.4,
+        "power": 1.2,
+        "impulse": 1.6,
+        "fire": 0.85
+      },
+      "name": "",
+      "offset": 1428093
+    },
+    {
+      "id": 233,
+      "size": [
+        5,
+        13,
+        5
+      ],
+      "step": 0.1,
+      "origin": [
+        -29.250003,
+        -0.004161,
+        -13.249997
+      ],
+      "rot": [
+        3e-06,
+        5e-06,
+        8e-06,
+        1
+      ],
+      "fixed": false,
+      "anchor": false,
+      "loads": false,
+      "strength": 1,
+      "explosive": {
+        "radius": 3.4,
+        "power": 1.2,
+        "impulse": 1.6,
+        "fire": 0.85
+      },
+      "name": "",
+      "offset": 1428093
+    }
+  ],
+  "actors": [
+    {
+      "pos": [
+        25,
+        0,
+        0
+      ],
+      "path": [
+        [
+          33,
+          0,
+          0
+        ],
+        [
+          17,
+          0,
+          6
+        ],
+        [
+          29,
+          0,
+          -4
+        ]
+      ],
+      "hp": 50,
+      "cooldown": 0,
+      "model": "enemy"
+    },
+    {
+      "pos": [
+        -30,
+        0,
+        15
+      ],
+      "path": [
+        [
+          -22,
+          0,
+          15
+        ],
+        [
+          -38,
+          0,
+          21
+        ],
+        [
+          -26,
+          0,
+          11
+        ]
+      ],
+      "hp": 50,
+      "cooldown": 0,
+      "model": "enemy"
+    },
+    {
+      "pos": [
+        0,
+        0,
+        -40
+      ],
+      "path": [
+        [
+          8,
+          0,
+          -40
+        ],
+        [
+          -8,
+          0,
+          -34
+        ],
+        [
+          4,
+          0,
+          -44
+        ]
+      ],
+      "hp": 50,
+      "cooldown": 0,
+      "model": "enemy"
+    },
+    {
+      "pos": [
+        -45,
+        0,
+        -10
+      ],
+      "path": [
+        [
+          -37,
+          0,
+          -10
+        ],
+        [
+          -53,
+          0,
+          -4
+        ],
+        [
+          -41,
+          0,
+          -14
+        ]
+      ],
+      "hp": 50,
+      "cooldown": 0,
+      "model": "enemy"
+    },
+    {
+      "pos": [
+        10,
+        0,
+        5
+      ],
+      "path": [],
+      "hp": 20,
+      "cooldown": 0,
+      "model": "dummy"
+    },
+    {
+      "pos": [
+        -15,
+        0,
+        5
+      ],
+      "path": [],
+      "hp": 20,
+      "cooldown": 0,
+      "model": "dummy"
+    },
+    {
+      "pos": [
+        20,
+        0,
+        -15
+      ],
+      "path": [],
+      "hp": 20,
+      "cooldown": 0,
+      "model": "dummy"
+    },
+    {
+      "pos": [
+        -20,
+        0,
+        25
+      ],
+      "path": [],
+      "hp": 20,
+      "cooldown": 0,
+      "model": "dummy"
+    },
+    {
+      "pos": [
+        5,
+        0,
+        -30
+      ],
+      "path": [],
+      "hp": 20,
+      "cooldown": 0,
+      "model": "dummy"
+    },
+    {
+      "pos": [
+        30,
+        0,
+        30
+      ],
+      "path": [],
+      "hp": 20,
+      "cooldown": 0,
+      "model": "dummy"
+    },
+    {
+      "pos": [
+        -35,
+        0,
+        -25
+      ],
+      "path": [],
+      "hp": 20,
+      "cooldown": 0,
+      "model": "dummy"
+    },
+    {
+      "pos": [
+        0,
+        0,
+        25
+      ],
+      "path": [],
+      "hp": 20,
+      "cooldown": 0,
+      "model": "dummy"
+    }
+  ],
+  "packs": [
+    [
+      5,
+      0,
+      0
+    ],
+    [
+      -15,
+      0,
+      8
+    ],
+    [
+      20,
+      0,
+      30
+    ],
+    [
+      -25,
+      0,
+      -20
+    ],
+    [
+      8,
+      0,
+      8
+    ],
+    [
+      -10,
+      0,
+      20
+    ],
+    [
+      25,
+      0,
+      -15
+    ],
+    [
+      -5,
+      0,
+      -35
+    ],
+    [
+      -5,
+      0,
+      -2
+    ],
+    [
+      18,
+      0,
+      12
+    ],
+    [
+      -30,
+      0,
+      30
+    ]
+  ],
+  "fleet": [
+    {
+      "name": "CAR",
+      "mass": 1200,
+      "acceleration": 12,
+      "topSpeed": 32,
+      "steering": 0.52,
+      "wheel": 0.38,
+      "pos": [
+        4,
+        1.1225,
+        20
+      ],
+      "half": [
+        0.95,
+        1.0925,
+        2.05
+      ],
+      "model": "CAR"
+    },
+    {
+      "name": "TRUCK",
+      "mass": 3400,
+      "acceleration": 9,
+      "topSpeed": 24,
+      "steering": 0.43,
+      "wheel": 0.51,
+      "pos": [
+        10,
+        1.285,
+        23
+      ],
+      "half": [
+        1.2,
+        1.255,
+        2.9
+      ],
+      "model": "TRUCK"
+    },
+    {
+      "name": "WARTHOG",
+      "mass": 2400,
+      "acceleration": 15,
+      "topSpeed": 35,
+      "steering": 0.6,
+      "wheel": 0.57,
+      "pos": [
+        17,
+        1.185,
+        21
+      ],
+      "half": [
+        1.35,
+        1.155,
+        2.35
+      ],
+      "model": "WARTHOG"
+    },
+    {
+      "name": "HUMVEE",
+      "mass": 3200,
+      "acceleration": 12,
+      "topSpeed": 28,
+      "steering": 0.52,
+      "wheel": 0.48,
+      "pos": [
+        -20,
+        1.46,
+        53
+      ],
+      "half": [
+        1.25,
+        1.43,
+        2.4
+      ],
+      "model": "HUMVEE"
+    },
+    {
+      "name": "M2 BRADLEY",
+      "tracked": true,
+      "mass": 18000,
+      "acceleration": 11,
+      "topSpeed": 19,
+      "steering": 0.65,
+      "wheel": 0.44,
+      "pos": [
+        -10,
+        1.635,
+        53
+      ],
+      "half": [
+        1.65,
+        1.605,
+        3.2
+      ],
+      "model": "M2 BRADLEY"
+    },
+    {
+      "name": "M1 ABRAMS",
+      "tracked": true,
+      "mass": 30000,
+      "acceleration": 10,
+      "topSpeed": 21,
+      "steering": 0.6,
+      "wheel": 0.48,
+      "pos": [
+        1,
+        1.46,
+        53
+      ],
+      "half": [
+        1.85,
+        1.43,
+        3.9
+      ],
+      "model": "M1 ABRAMS"
+    },
+    {
+      "name": "UH-60 BLACK HAWK",
+      "flight": true,
+      "mass": 6000,
+      "acceleration": 10,
+      "topSpeed": 32,
+      "steering": 0.55,
+      "wheel": 0.32,
+      "pos": [
+        17,
+        1.61,
+        55
+      ],
+      "half": [
+        1.5,
+        1.58,
+        5
+      ],
+      "model": "UH-60 BLACK HAWK"
+    },
+    {
+      "name": "F-35B LIGHTNING II",
+      "flight": true,
+      "mass": 10000,
+      "acceleration": 18,
+      "topSpeed": 65,
+      "steering": 0.45,
+      "wheel": 0.3,
+      "pos": [
+        34,
+        1.285,
+        55
+      ],
+      "half": [
+        4,
+        1.255,
+        5
+      ],
+      "model": "F-35B LIGHTNING II"
+    }
+  ]
+}

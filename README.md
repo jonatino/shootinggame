@@ -46,10 +46,18 @@ The Volta CLI builds into `web/pkg` and serves `web/index.html`. Run `tools/pack
 - `src/lib.rs` connects the simulation to Volta input, rendering, audio and storage. Browser preferences reuse the original `proxy-climb.settings.v1` key.
 - `src/game.rs`, `combat.rs` and `vehicle.rs` advance gameplay at 120 Hz. `voxel.rs`, `integrity.rs` and `physics.rs` handle edits, load transfer, collisions and fracture at 60 Hz.
 - `src/meshing.rs`, `render.rs` and `city.wgsl` turn dirty voxel chunks and instanced models into Volta mesh draws. `animation.rs` samples the same poses for drawing and locating the weapon muzzle. `ui.rs` draws the HUD and menus.
-- `assets/city.json.gz` contains the authored world, materials, climb graph, rigs, vehicles, enemies and pickups. Both builds embed it and the Vorbis effects at compile time.
-- `reference.html`, `js/` and `voxel_physics.js` preserve the original game for asset conversion and comparisons. They are excluded from the deployed game. After editing the original level or models, run `npm ci` and `node tools/cook.cjs` from the project root. To regenerate effects from the original sound envelopes, run `node tools/sounds.cjs` with FFmpeg installed.
+- `build.rs` compiles [the city sources](assets/city/) into a compressed level that Cargo embeds in both builds. The native build and all gameplay checks run without Node.js.
+- The browser runs the Rust game as WebAssembly. The HTML loader starts the generated bindings in `dist/game.js`. Browser checks use Playwright.
 
-The port samples the original character rig into clips. Foot placement on uneven surfaces, debris trajectories, vehicle handling and lighting can differ from the original. The CPU probes in `src/regression.rs` check gameplay measurements and outcomes rather than exact frame or random-stream equality.
+### Editing the city and sounds
+
+Change placements, body transforms, actor routes, pickups and vehicle specifications in `assets/city/layout.json`. Each grid has a byte offset into `voxels.bin`. The cell at `(x, y, z)` is at `offset + x + width * (z + depth * y)`. Zero is empty. Other bytes index `palette.json`, where each row holds the material ID and RGB values. Repeated props can share a range on disk. To give one prop its own shape, append a copy of its cells and change its offset.
+
+`holds.json` stores climb points, their supporting grid IDs, links by array index and optional vault positions. Update those points when moving or reshaping climbable surfaces. `models.json.gz` contains gzip-compressed JSON with geometry, model templates and animation poses. Cargo validates the grid ranges, palette indices and climb links and rebuilds on asset changes.
+
+The game embeds the 14 Vorbis effects in `assets/sfx`. To regenerate them with FFmpeg installed, run `cargo run --locked --example sounds -- assets/sfx`. Pass a different output directory to compare new effects before replacing the originals.
+
+The Rust animation code blends clips from the original character rig and adjusts each grounded leg to the current surface. The CPU checks verify gameplay measurements and outcomes. Exact animation frames, debris trajectories, vehicle handling and lighting may differ from the original.
 
 ## Focused checks
 

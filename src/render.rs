@@ -632,9 +632,7 @@ impl<'a> Scene<'a, '_> {
             ),
             Mode::Free => {
                 let sample = sim.sample();
-                for (j, n) in sample.rig.model.iter().enumerate() {
-                    self.node(n, axis * sample.bone(j));
-                }
+                sample.for_each_bone(sim, axis, |node, matrix| self.node(node, matrix));
             }
         }
     }

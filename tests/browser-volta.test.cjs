@@ -5,7 +5,7 @@ const {openGamePage} = require('./support/browser-runtime.cjs');
 
 // The production game has no debug API. Check the packaged WASM through
 // rendered pixels, preferences and the guarded simulated lock state.
-async function checkVolta({page, errors}) {
+async function checkVolta({page, errors, requests}) {
   await page.setViewportSize({width:960,height:600});
   const frames = n => page.evaluate(n => new Promise(resolve => {
     const frame = () => --n <= 0 ? resolve() : requestAnimationFrame(frame);
@@ -27,9 +27,9 @@ async function checkVolta({page, errors}) {
   const view = () => page.screenshot({clip:{x:575,y:160,width:240,height:220}});
   await frames(14);
   assert.equal((await state()).nativeLocked,false);
-  assert.equal(await page.evaluate(() => typeof window.THREE),'undefined');
-  assert.ok(await page.evaluate(() => performance.getEntriesByType('resource')
-    .some(e => e.name.endsWith('/dist/game_bg.wasm'))));
+  assert.deepEqual([...new Set(requests)].sort(), [
+    '/dist/game.js', '/dist/game_bg.wasm', '/index.html'
+  ]);
   await click(470,385);
   await click(608,334);
   await click(580,450);
@@ -37,6 +37,14 @@ async function checkVolta({page, errors}) {
   assert.equal(saved.invertY,true);
   assert.equal(saved.quality,'balanced');
 
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.waitForSelector('canvas');
+  await frames(14);
+  await click(470,385);
+  await click(608,334);
+  const restored = await page.evaluate(() => JSON.parse(localStorage.getItem('proxy-climb.settings.v1')));
+  assert.equal(restored.quality,'balanced');
+  assert.equal(restored.invertY,false);
   await page.evaluate(() => window.__browserInputSafety.allowSimulatedLock(true));
   await click(480,202);
   assert.equal((await state()).simulatedLocked,true);

@@ -32,13 +32,13 @@ mod platform {
     use std::cell::Cell;
     use wasm_bindgen::prelude::wasm_bindgen;
     use wasm_bindgen::{JsCast, closure::Closure};
-    // Older hosts return void, newer ones may reject a promise.
-    #[wasm_bindgen(
-        inline_js = "export function tryLock(canvas) { try { canvas.requestPointerLock?.()?.catch?.(()=>{}); } catch {} }"
-    )]
+    use wasm_bindgen_futures::{JsFuture, spawn_local};
+    // Older hosts return void. Newer browsers report denied requests asynchronously.
+    #[wasm_bindgen]
     extern "C" {
-        #[wasm_bindgen(js_name=tryLock)]
-        fn try_lock(canvas: &web_sys::Element);
+        type LockTarget;
+        #[wasm_bindgen(method,catch,js_name=requestPointerLock)]
+        fn request_lock(this: &LockTarget) -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
     }
     thread_local! {static MOTION:Cell<(f32,f32)>=const{Cell::new((0.,0.))};}
     fn document() -> web_sys::Document {
@@ -61,8 +61,14 @@ mod platform {
     pub fn lock(enabled: bool) -> bool {
         let doc = document();
         if enabled {
-            if let Ok(Some(canvas)) = doc.query_selector("canvas") {
-                try_lock(&canvas)
+            if let Ok(Some(canvas)) = doc.query_selector("canvas")
+                && let Ok(result) = canvas.unchecked_ref::<LockTarget>().request_lock()
+                && let Ok(promise) = result.dyn_into::<js_sys::Promise>()
+            {
+                spawn_local(async move {
+                    // Right-drag remains available when lock is denied.
+                    let _ = JsFuture::from(promise).await;
+                });
             }
         } else if locked() {
             doc.exit_pointer_lock()
