@@ -1,5 +1,6 @@
 use super::*;
 use volta::{Color, Draw, font::Font};
+use volta::{Vec2, glam::vec2};
 
 const GOLD: u32 = 0xffd479;
 const PALE: u32 = 0xe8e4da;
@@ -67,7 +68,7 @@ pub struct Hud {
     pub paused: bool,
     pub played: bool,
     pub sound: bool,
-    pub mouse: (f32, f32),
+    pub mouse: Vec2,
     pub slider: volta::Drag,
     pub meter: volta::FrameMeter,
 }
@@ -77,7 +78,8 @@ struct Panel {
     scale: f32,
 }
 impl Panel {
-    fn new((w, h): (f32, f32), expanded: bool) -> Self {
+    fn new(size: Vec2, expanded: bool) -> Self {
+        let [w, h] = size.to_array();
         let height = if expanded { 506. } else { 250. };
         let scale = ((w - 32.) / 440.).min((h - 24.) / height).clamp(0.2, 1.);
         Self {
@@ -86,21 +88,21 @@ impl Panel {
             scale,
         }
     }
-    fn local(&self, (x, y): (f32, f32)) -> (f32, f32) {
-        ((x - self.left) / self.scale, (y - self.top) / self.scale)
+    fn local(&self, p: Vec2) -> Vec2 {
+        (p - vec2(self.left, self.top)) / self.scale
     }
 }
 struct Canvas<'a, 'pass> {
     rc: &'a mut Draw<'pass>,
     font: Font,
-    o: (f32, f32),
+    o: Vec2,
     scale: f32,
 }
 impl Canvas<'_, '_> {
     fn box_at(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, alpha: f32) {
         let s = self.scale;
         self.rc.rect(
-            (self.o.0 + x * s, self.o.1 + y * s).into(),
+            self.o + vec2(x, y) * s,
             (w * s, h * s).into(),
             Color::from_hex(c).with_alpha(alpha),
         );
@@ -108,34 +110,27 @@ impl Canvas<'_, '_> {
     fn round(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, a: f32) {
         let s = self.scale;
         self.rc.rounded_rect(
-            volta::bounds::Bounds::from_size(self.o.0 + x * s, self.o.1 + y * s, w * s, h * s),
+            volta::bounds::Bounds::from_size(self.o + vec2(x, y) * s, vec2(w * s, h * s)),
             5. * s,
             Color::from_hex(c).with_alpha(a),
         );
     }
     fn label(&mut self, x: f32, y: f32, text: &str, size: f32, color: u32) {
         let s = self.scale;
-        let k = s * size / 16.;
-        let base = self.font.get_text_bounds(k, text, -1.).baseline_offset();
         let bold = color == GOLD || size >= 14.;
         for i in 0..=u8::from(bold) {
             self.font
                 .text(text)
-                .at(
-                    (self.o.0 + x * s).round() + i as f32 * 0.65,
-                    (self.o.1 + y * s + base).round(),
-                )
+                .at(self.o + vec2(x, y) * s + Vec2::X * i as f32 * 0.65)
+                .size(size * s)
+                .top_left()
+                .snap()
                 .color(Color::from_hex(color))
-                .scale(k)
-                .draw(self.rc.raw());
+                .draw(self.rc);
         }
     }
     fn centered(&mut self, x: f32, y: f32, text: &str, size: f32, color: u32) {
-        let w = self
-            .font
-            .get_text_bounds(self.scale * size / 16., text, -1.)
-            .width
-            / self.scale;
+        let w = self.font.text(text).size(self.scale * size).measure().width / self.scale;
         self.label(x - w * 0.5, y, text, size, color)
     }
     fn line(&mut self, a: (f32, f32), b: (f32, f32), width: f32, color: u32) {
@@ -151,8 +146,8 @@ impl Hud {
         }
     }
     pub fn menu(&mut self, ctx: &volta::Context<'_>, prefs: &mut volta::AutoSave<Prefs>) -> bool {
-        let panel = Panel::new(ctx.size.into(), self.expanded);
-        let (x, y) = panel.local(self.mouse);
+        let panel = Panel::new(ctx.size, self.expanded);
+        let [x, y] = panel.local(self.mouse).to_array();
         let click = ctx.input.mouse_pressed(volta::MouseButton::Left);
         if ctx.input.key_pressed(volta::Key::Enter)
             || click && (28.0..412.).contains(&x) && (133.0..177.).contains(&y)
@@ -169,10 +164,8 @@ impl Hud {
         }
         let screen_x = |v| panel.left + v * panel.scale;
         let area = volta::Bounds::from_size(
-            screen_x(265.),
-            panel.top + 232. * panel.scale,
-            152. * panel.scale,
-            36. * panel.scale,
+            vec2(screen_x(265.), panel.top + 232. * panel.scale),
+            vec2(152. * panel.scale, 36. * panel.scale),
         );
         if let Some(position) = self
             .slider
@@ -215,7 +208,7 @@ impl Hud {
         let mut c = Canvas {
             rc,
             font: Font::shaped(16.),
-            o: (0., 0.),
+            o: Vec2::ZERO,
             scale: (w / 800.).min(h / 580.).clamp(0.45, 1.),
         };
         {
@@ -409,8 +402,8 @@ impl Hud {
             return;
         }
         c.box_at(0., 0., w, h, 0x050608, 0.68);
-        let panel = Panel::new((w, h), self.expanded);
-        c.o = (panel.left, panel.top);
+        let panel = Panel::new(vec2(w, h), self.expanded);
+        c.o = vec2(panel.left, panel.top);
         c.scale = panel.scale;
         let ph = if self.expanded { 506. } else { 250. };
         c.round(0., 0., 440., ph, 0x43505c, 1.);
@@ -436,7 +429,7 @@ impl Hud {
             13.,
             0xb8c5cf,
         );
-        let (mx, my) = panel.local(self.mouse);
+        let [mx, my] = panel.local(self.mouse).to_array();
         let hover = (28.0..412.).contains(&mx) && (133.0..177.).contains(&my);
         c.round(
             28.,

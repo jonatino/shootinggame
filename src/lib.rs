@@ -72,80 +72,18 @@ struct ProxyClimb {
     sim: Sim,
     hud: Hud,
     settings: AutoSave<Prefs>,
-    clock: volta::simulation::FixedStep,
     locked: bool,
 }
 impl ProxyClimb {
-    fn advance(&mut self, ctx: &mut Context<'_>, dt: f32) {
-        let s = &mut self.sim;
-        let dt = dt.clamp(0., 0.1);
-        if dt <= 0. || !dt.is_finite() {
-            return;
-        }
-
-        let step = ctx.input.actions.run(&mut self.clock, dt as f64, |a| {
-            s.input.jump = a.pressed("jump");
-            s.input.interact = a.pressed("interact");
-            s.input.descend = a.down("descend");
-            s.input.detonate = a.pressed("detonate");
-            s.tick()
-        });
-        s.present(dt, step.alpha);
-        for (sound, level) in s.world.sounds.drain(..) {
-            if self.hud.sound {
-                let Some(&id) = self.sounds.get(sound) else {
-                    eprintln!("Unknown effect {sound}");
-                    continue;
-                };
-                let priority = match sound {
-                    "kill" | "hurt" => 20,
-                    "explosion" | "cannon" => 10,
-                    _ => 0,
-                };
-                ctx.audio.play(id).priority(priority).volume(level);
-            }
-        }
-    }
     fn pause(&mut self) {
         self.hud.slider.cancel();
         self.locked = false;
         self.hud.paused = true;
-        self.clock.reset();
         self.sim.input = Controls::default();
         self.sim.player.jump_buffer = 0.;
     }
 }
 impl Stage for ProxyClimb {
-    fn controls(&self, a: &mut volta::Actions) {
-        use volta::{Control, input_system::GamepadButton as Pad};
-        for (name, key, button) in [
-            ("jump", Key::Space, Pad::South),
-            ("interact", Key::E, Pad::West),
-            ("detonate", Key::F, Pad::North),
-            ("descend", Key::C, Pad::East),
-        ] {
-            a.bind(name, [Control::Key(key), Control::Button(button)]);
-        }
-        a.bind(
-            "fire",
-            [
-                Control::Mouse(volta::MouseButton::Left),
-                Control::RightTrigger.thresholds(0.5, 0.35),
-            ],
-        );
-        a.bind("move", [Control::WASD, Control::LeftStick]);
-        a.bind(
-            "sprint",
-            [Control::Key(Key::LeftShift), Control::Key(Key::RightShift)],
-        );
-        a.bind(
-            "crouch",
-            [
-                Control::Key(Key::LeftControl),
-                Control::Key(Key::RightControl),
-            ],
-        );
-    }
     fn saves(&mut self, pass: &mut SavePass) {
         pass.track(&mut self.settings)
     }
@@ -154,21 +92,24 @@ impl Stage for ProxyClimb {
             self.pause()
         }
     }
-    fn update(&mut self, ctx: &mut Context<'_>) {
+    fn before_update(&mut self, ctx: &mut Context<'_>) {
         if !self.hud.paused {
             self.hud.meter.update(ctx.frame_time);
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(bench) = &mut self.benchmark {
             self.hud.paused = false;
-            let dt = bench.update(&mut self.sim);
-            self.advance(ctx, dt);
+            ctx.time.paused = false;
+            ctx.delta = bench.update(&mut self.sim).clamp(0., 0.1);
             return;
         }
-        self.hud.mouse = ctx.input.mouse_position().into();
+        ctx.time.paused = true;
+        self.hud.mouse = ctx.input.mouse_position();
         if ctx.input.interrupted() || ctx.input.key_pressed(Key::Escape) {
             ctx.input.capture_mouse(false);
             self.pause();
+            ctx.time.reset();
+            ctx.input.actions.cancel_all();
             return;
         }
         if self.hud.paused {
@@ -184,8 +125,12 @@ impl Stage for ProxyClimb {
         let locked = ctx.input.mouse_captured();
         if self.locked && !locked {
             self.pause();
+            ctx.time.reset();
+            ctx.input.actions.cancel_all();
             return;
         }
+        ctx.time.paused = false;
+        ctx.delta = ctx.delta.min(0.1);
         self.locked = locked;
         if !locked && ctx.input.mouse_pressed(volta::MouseButton::Left) {
             self.locked = ctx.input.capture_mouse(true);
@@ -195,7 +140,6 @@ impl Stage for ProxyClimb {
             self.hud.sound = !self.hud.sound
         }
         ctx.audio.mute(!self.hud.sound);
-        ctx.audio.set_effect_limit(48);
         for (i, k) in [
             Key::Key1,
             Key::Key2,
@@ -211,7 +155,7 @@ impl Stage for ProxyClimb {
                 self.sim.combat.weapon = i
             }
         }
-        let fired = keys.actions.down("fire");
+        let fired = keys.actions.pressed_or_held("fire");
         let stick = keys.actions.axis2("move");
         let tap = keys.actions.pressed("fire");
         let [dx, dy] = keys.mouse_look().to_array();
@@ -232,9 +176,9 @@ impl Stage for ProxyClimb {
         s.input = Controls {
             forward: -stick.y,
             side: stick.x,
-            sprint: keys.actions.down("sprint"),
-            space: keys.actions.down("jump"),
-            ctrl: keys.actions.down("crouch"),
+            sprint: keys.actions.pressed_or_held("sprint"),
+            space: keys.actions.pressed_or_held("jump"),
+            ctrl: keys.actions.pressed_or_held("crouch"),
             fire: fired,
             ..Controls::default()
         };
@@ -242,14 +186,43 @@ impl Stage for ProxyClimb {
         if tap {
             s.trigger_press();
         }
-        self.advance(ctx, ctx.delta);
+    }
+    fn fixed_update(&mut self, ctx: &mut volta::FixedContext<'_>) {
+        let s = &mut self.sim;
+        let a = ctx.actions;
+        s.input.jump = a.pressed("jump");
+        s.input.interact = a.pressed("interact");
+        s.input.descend = a.pressed_or_held("descend");
+        s.input.detonate = a.pressed("detonate");
+        s.tick()
+    }
+    fn update(&mut self, ctx: &mut Context<'_>) {
+        if ctx.delta <= 0. {
+            return;
+        }
+        let s = &mut self.sim;
+        s.present(ctx.delta, ctx.fixed.alpha);
+        for (sound, level) in s.world.sounds.drain(..) {
+            if self.hud.sound {
+                let Some(&id) = self.sounds.get(sound) else {
+                    eprintln!("Unknown effect {sound}");
+                    continue;
+                };
+                let priority = match sound {
+                    "kill" | "hurt" => 20,
+                    "explosion" | "cannon" => 10,
+                    _ => 0,
+                };
+                ctx.audio.play(id).priority(priority).volume(level);
+            }
+        }
     }
     fn draw(&self, rc: &mut volta::Draw) {
         rc.clear(volta::Color::from_hex(0x8fb8d8));
         let quality = self.settings.get().quality();
         #[cfg(not(target_arch = "wasm32"))]
         let quality = if self.benchmark.is_some() { 0 } else { quality };
-        let create = |d: &mut volta::Draw| render::Renderer::new(d.raw(), &self.sim.level, quality);
+        let create = |d: &mut volta::Draw| render::Renderer::new(d, &self.sim.level, quality);
         rc.render(&self.renderer, create, |renderer, draw| {
             if renderer.quality != quality {
                 *renderer = create(draw);
@@ -260,6 +233,35 @@ impl Stage for ProxyClimb {
     }
 }
 fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
+    let a = &mut setup.actions;
+    use volta::{Control, input_system::GamepadButton as Pad};
+    for (name, key, button) in [
+        ("jump", Key::Space, Pad::South),
+        ("interact", Key::E, Pad::West),
+        ("detonate", Key::F, Pad::North),
+        ("descend", Key::C, Pad::East),
+    ] {
+        a.bind(name, [Control::Key(key), Control::Button(button)]);
+    }
+    a.bind(
+        "fire",
+        [
+            Control::Mouse(volta::MouseButton::Left),
+            Control::right_trigger(0.5, 0.35),
+        ],
+    );
+    a.bind("move", [Control::WASD, Control::LEFT_STICK]);
+    a.bind(
+        "sprint",
+        [Control::Key(Key::LeftShift), Control::Key(Key::RightShift)],
+    );
+    a.bind(
+        "crouch",
+        [
+            Control::Key(Key::LeftControl),
+            Control::Key(Key::RightControl),
+        ],
+    );
     let now = setup.now_ms;
     let mut sounds = std::collections::HashMap::new();
     for &(name, bytes) in CLIPS {
@@ -269,8 +271,7 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
         }
         sounds.insert(name, sound);
     }
-    let mut clock = volta::simulation::FixedStep::new(120, 12);
-    clock.budget = Some(std::time::Duration::from_millis(8));
+    setup.set_effect_limit(48);
     volta::shaped_text::configure_family(
         "en",
         "DejaVu Sans Mono",
@@ -294,11 +295,7 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
     }
     let settings = setup
         .saves
-        .open_with("settings", Prefs::default, load)
-        .unwrap_or_else(|error| {
-            eprintln!("Cannot open settings {error}");
-            AutoSave::offline(Prefs::default(), error)
-        })
+        .open_with_or_offline("settings", Prefs::default, load)
         .debounce(0.2);
     #[cfg(not(target_arch = "wasm32"))]
     let benchmark =
@@ -315,13 +312,14 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
         sounds,
         hud,
         settings,
-        clock,
         locked: false,
     })
 }
 volta::game!(
     Game::new("PROXY CLIMB — RPG DESTRUCTION")
         .window_size(1280, 800)
+        .fixed_hz(120)
+        .tick_budget(std::time::Duration::from_millis(8))
         .min_size(460, 270)
         .fps_limit(
             if cfg!(not(target_arch = "wasm32"))
