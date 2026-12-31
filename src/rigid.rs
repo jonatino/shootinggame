@@ -3,7 +3,7 @@
 //! corner and hence the sign of the torque applied by the next contact.
 use crate::*;
 use volta::glam::{DMat3, DQuat, DVec3};
-pub const DT: f64 = 1. / 120.;
+pub const DT: f64 = 1. / crate::game::HZ as f64;
 #[derive(Clone, Copy)]
 pub struct Rigid {
     pub pos: DVec3,

@@ -149,7 +149,7 @@ impl Sim {
             pose.speed = 0.;
             return;
         }
-        let now = self.ticks as f32 / 120.;
+        let now = self.ticks as f32 / HZ as f32;
         let walk = p.grounded && pose.speed > 0.01;
         let run = pose.sprint * f32::from(walk);
         if walk {

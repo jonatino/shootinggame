@@ -446,7 +446,7 @@ impl Sim {
         self.combat.kick_pitch *= (-9.5 * dt).exp();
         self.combat.kick_roll *= (-11. * dt).exp();
         self.combat.recoil *= (-8.5 * dt).exp();
-        self.combat.cooldown -= 1. / 120.;
+        self.combat.cooldown -= rigid::DT;
         if self.input.fire && self.player.mode == Mode::Free && self.player.recovery <= 0. {
             self.trigger_press();
         } else {

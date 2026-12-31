@@ -252,7 +252,7 @@ fn climb_a_breached_house_to_a_third_floor_shooter() {
             jumps += 1;
         }
         s.tick();
-        s.present(STEP, 1.);
+        s.present(STEP);
         // The camera may move inside through the breach. The whole house
         // must never fade just because one slab is being mantled.
         assert!(!s.camera.faded.contains(&8));
@@ -315,7 +315,7 @@ fn jump_to_an_overhead_slab_is_deliberate_and_forgiving() {
         };
         s.player.prev = s.player.pos;
         s.input = Controls::default();
-        s.present(STEP, 1.);
+        s.present(STEP);
         assert!(s.hint.contains("Jump to ledge"), "{} {distance}", s.hint);
         s.input.jump = true;
         s.input.forward = 1.;
@@ -380,7 +380,7 @@ fn climbing_limbs_keep_their_lengths_and_alternate_against_the_wall() {
     let mut high = [false; 2];
     for _ in 0..66 {
         s.tick();
-        s.present(STEP, 1.);
+        s.present(STEP);
         let axis =
             Mat4::from_rotation_translation(Quat::from_rotation_y(s.player.heading), s.presented);
         let mut bones = vec![Mat4::ZERO; s.level.hang.len()];

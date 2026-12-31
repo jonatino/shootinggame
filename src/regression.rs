@@ -32,7 +32,7 @@ fn empty(seed: u64) -> Sim {
     s.camera.pitch = 0.;
     s.player.pos = Vec3::ZERO;
     s.player.prev = s.player.pos;
-    s.present(1., 1.);
+    s.present(1.);
     s
 }
 fn block(s: &mut Sim, origin: Vec3, size: IVec3, kind: u8, fixed: bool) -> usize {
@@ -62,7 +62,7 @@ fn block(s: &mut Sim, origin: Vec3, size: IVec3, kind: u8, fixed: bool) -> usize
 fn advance(s: &mut Sim, n: usize) {
     for _ in 0..n {
         s.tick();
-        s.present(STEP, 1.)
+        s.present(STEP)
     }
 }
 #[test]
@@ -232,7 +232,7 @@ fn city_replay() {
     s.camera.pitch = 0.02;
     s.player.pos = vec3(10., 0., 14.);
     s.player.prev = s.player.pos;
-    s.present(1., 1.);
+    s.present(1.);
     advance(&mut s, 120);
     assert!(s.combat.fired >= 36);
     assert!(!s.world.particles.is_empty());
@@ -375,7 +375,7 @@ fn combat_dummy_cover_pickup_and_respawn() {
     s.player.heading = 0.;
     s.camera.yaw = 0.;
     s.camera.pitch = 0.;
-    s.present(2., 1.);
+    s.present(2.);
     s.combat.weapon = 0;
     s.input.fire = true;
     s.tick();
@@ -516,13 +516,13 @@ fn camera_retracts_and_fades_rubble() {
     let mut s = empty(9);
     let open = s.camera.distance;
     block(&mut s, vec3(-1., 0., 1.), ivec3(8, 12, 1), 6, true);
-    s.present(STEP, 1.);
+    s.present(STEP);
     assert!(s.camera.distance < 1. && s.camera.faded.is_empty());
     s.world.bodies.clear();
-    s.present(STEP, 1.);
+    s.present(STEP);
     assert!(s.camera.distance > 0.65 && s.camera.distance < open);
     let id = block(&mut s, vec3(-1., 0., 1.), ivec3(8, 12, 1), 6, false);
-    s.present(1., 1.);
+    s.present(1.);
     assert_eq!(s.camera.faded, vec![id]);
     assert!((s.camera.distance - 2.15).abs() < 0.001);
 }

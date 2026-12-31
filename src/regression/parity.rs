@@ -313,13 +313,13 @@ fn cannon_start(seed: u64) -> (Sim, Vec<FixedGrid>) {
     for _ in 0..840 {
         s.tick();
         s.tick();
-        s.present(1. / 60., 0.);
+        s.present_at(1. / 60., s.player.prev);
     }
     s.player.pos = vec3(10., 0., 14.);
     s.player.prev = s.player.pos;
     s.camera.yaw = 0.;
     s.camera.pitch = 0.02;
-    s.present(1., 1.);
+    s.present(1.);
     s.input.fire = true;
     (s, fixed)
 }
@@ -386,7 +386,7 @@ fn cannon_damage_across_seeds() {
             while frame < next {
                 s.tick();
                 s.tick();
-                s.present(1. / 60., 0.);
+                s.present_at(1. / 60., s.player.prev);
                 frame += 1;
                 if s.combat.fired == fired {
                     continue;
@@ -451,7 +451,7 @@ fn cannon_replay() {
         while frame < next {
             s.tick();
             s.tick();
-            s.present(1. / 60., 0.);
+            s.present_at(1. / 60., s.player.prev);
             frame += 1;
             if s.combat.fired > fired {
                 let line = s.combat.lines.last().unwrap();

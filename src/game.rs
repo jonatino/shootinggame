@@ -5,7 +5,8 @@ use crate::*;
 use level::*;
 use volta::{Prompt, actions::Device};
 use voxel::*;
-pub const STEP: f32 = 1. / 120.;
+pub const HZ: u32 = 120;
+pub const STEP: f32 = 1. / HZ as f32;
 pub const SPAWN: Vec3 = vec3(8., 0., 16.);
 pub const JUMP: f32 = 7.899367;
 pub const WALK: f32 = 6.75;
@@ -216,7 +217,7 @@ impl Sim {
             motion: 1.,
             presented: SPAWN,
         };
-        sim.present(1. / 60., 1.);
+        sim.present(1. / 60.);
         sim
     }
     pub fn message(&mut self, s: impl Into<String>) {
@@ -379,9 +380,12 @@ impl Sim {
         let player = self.player.prev.lerp(self.player.pos, alpha);
         (player, self.camera.pos + (player - self.presented))
     }
-    pub fn present(&mut self, dt: f32, alpha: f32) {
+    pub fn present(&mut self, dt: f32) {
+        self.present_at(dt, self.player.pos);
+    }
+    pub(crate) fn present_at(&mut self, dt: f32, position: Vec3) {
         let p = &self.player;
-        self.presented = p.prev.lerp(p.pos, alpha);
+        self.presented = position;
         // Ease into a higher view so the next ledge stays in sight. Limit
         // vertical lag on fast pull-ups and never damp the player's aim.
         let c = &mut self.camera;

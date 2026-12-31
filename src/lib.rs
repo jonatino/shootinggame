@@ -42,8 +42,9 @@ impl ProxyClimb {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(bench) = &mut self.benchmark {
             self.hud.played = true;
-            if ctx.first_update() {
-                bench.update(&mut self.sim);
+            if ctx.first_update() && bench.update(&mut self.sim) {
+                ctx.quit();
+                return false;
             }
             return true;
         }
@@ -202,7 +203,7 @@ impl Stage for ProxyClimb {
         }
         let s = &mut self.sim;
         s.tick();
-        s.present(ctx.delta(), 1.);
+        s.present(ctx.delta());
         for (sound, level) in s.world.sounds.drain(..) {
             ctx.audio.play(sound).volume(level);
         }
@@ -212,10 +213,11 @@ impl Stage for ProxyClimb {
         if self.settings.error().is_some() {
             volta::font::Font::shaped(16.)
                 .text("Settings not saved")
-                .centered(volta::vec2(
+                .at(volta::vec2(
                     rc.safe_bounds().center_x(),
                     rc.safe_bounds().start_y + 22.,
                 ))
+                .anchor(volta::Anchor::Center)
                 .color(volta::rgb(0xffbc80))
                 .draw(rc);
         }
@@ -328,7 +330,7 @@ fn benchmark_60() -> bool {
 volta::game!(
     Game::new("PROXY CLIMB — RPG DESTRUCTION")
         .window_size(1280, 800)
-        .fixed_hz(120)
+        .fixed_hz(game::HZ)
         .max_delta(0.1)
         .tick_budget(std::time::Duration::from_millis(8))
         .min_size(460, 270)

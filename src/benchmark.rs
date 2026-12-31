@@ -14,7 +14,7 @@ pub(super) struct Benchmark {
 }
 
 impl Benchmark {
-    pub fn update(&mut self, sim: &mut Sim) {
+    pub fn update(&mut self, sim: &mut Sim) -> bool {
         let now = Instant::now();
         let dt = self
             .previous
@@ -44,7 +44,7 @@ impl Benchmark {
                 );
             }
             if self.phase == 2 {
-                std::process::exit(0)
+                return true;
             }
             if self.phase == 1 {
                 sim.player.pos = vec3(10., 0., 14.);
@@ -52,7 +52,7 @@ impl Benchmark {
                 sim.player.vel = Vec3::ZERO;
                 sim.camera.yaw = 0.;
                 sim.camera.pitch = 0.02;
-                sim.present(1., 1.);
+                sim.present(1.);
                 sim.input.fire = true;
             }
             self.ticks = sim.ticks;
@@ -61,5 +61,6 @@ impl Benchmark {
             self.frames.clear();
             self.elapsed = 0.;
         }
+        false
     }
 }
