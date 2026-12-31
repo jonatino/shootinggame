@@ -5,7 +5,7 @@ use meshing::Mesh;
 use rustc_hash::FxHashMap;
 use volta::glam::camera::rh::{proj::directx, view};
 use volta::{
-    RenderContext, RenderTarget,
+    RenderTarget,
     mesh::{self, wgpu as w},
 };
 use voxel::*;
@@ -163,7 +163,7 @@ fn node_key(node: &Node) -> usize {
 fn transform(pos: Vec3, q: Quat, size: Vec3) -> Mat4 {
     Mat4::from_scale_rotation_translation(size, q, pos)
 }
-fn render_scale(rc: &dyn RenderContext, quality: u8) -> f32 {
+fn render_scale(rc: &volta::Draw, quality: u8) -> f32 {
     rc.dpi_scale().min(match quality {
         0 => 2.,
         1 => 1.5,
@@ -172,10 +172,10 @@ fn render_scale(rc: &dyn RenderContext, quality: u8) -> f32 {
 }
 impl Renderer {
     pub fn new(draw: &mut volta::Draw, level: &Level, quality: u8) -> Self {
-        let rc = draw.raw();
-        let composite = rc.shader_named("src/composite.wgsl", include_str!("composite.wgsl"), &[]);
+        let composite =
+            draw.shader_named("src/composite.wgsl", include_str!("composite.wgsl"), &[]);
         let mut output = RenderTarget::default();
-        let scale = render_scale(rc, quality);
+        let scale = render_scale(draw, quality);
         output.resize(draw, scale);
         let (w, h) = output.size();
         let gpu = output.gpu(draw).expect("Volta mesh device");
@@ -302,8 +302,7 @@ impl Renderer {
         }
     }
     pub fn draw(&mut self, draw: &mut volta::Draw, sim: &Sim) {
-        let rc = draw.raw();
-        let scale = render_scale(rc, self.quality);
+        let scale = render_scale(draw, self.quality);
         let resized = self.output.resize(draw, scale);
         let (w, h) = self.output.size();
         if resized {

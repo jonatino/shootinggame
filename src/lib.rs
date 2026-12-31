@@ -98,13 +98,13 @@ impl Stage for ProxyClimb {
     }
     fn before_update(&mut self, ctx: &mut Context<'_>) {
         if !self.hud.paused {
-            self.hud.meter.update(ctx.frame_time);
+            self.hud.meter.update(ctx.frame_time());
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(bench) = &mut self.benchmark {
             self.hud.paused = false;
             ctx.time.paused = false;
-            ctx.delta = bench.update(&mut self.sim).clamp(0., 0.1);
+            bench.update(&mut self.sim);
             return;
         }
         ctx.time.paused = true;
@@ -144,7 +144,6 @@ impl Stage for ProxyClimb {
             return;
         }
         ctx.time.paused = false;
-        ctx.delta = ctx.delta.min(0.1);
         self.locked = locked && self.hud.touch.is_none();
         if locked && self.hud.touch.is_some() {
             ctx.input.capture_mouse(false);
@@ -233,11 +232,11 @@ impl Stage for ProxyClimb {
         s.tick()
     }
     fn update(&mut self, ctx: &mut Context<'_>) {
-        if ctx.delta <= 0. {
+        if ctx.delta() <= 0. {
             return;
         }
         let s = &mut self.sim;
-        s.present(ctx.delta, ctx.fixed.alpha);
+        s.present(ctx.delta(), ctx.fixed().alpha);
         for (sound, level) in s.world.sounds.drain(..) {
             if self.hud.sound {
                 let Some(&id) = self.sounds.get(sound) else {
@@ -308,20 +307,10 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
         sounds.insert(name, sound);
     }
     setup.set_effect_limit(48);
-    volta::shaped_text::configure_family(
-        "en",
+    setup.font(
         "DejaVu Sans Mono",
-        [(
-            "DejaVuSansMono.ttf",
-            include_bytes!("../assets/DejaVuSansMono.ttf").to_vec(),
-            false,
-        )],
-    )?;
-    let load = |storage: &volta::Storage| {
-        let mut prefs = storage.load::<Prefs>()?.unwrap_or_default();
-        prefs.normalize();
-        Ok(Some(prefs))
-    };
+        include_bytes!("../assets/DejaVuSansMono.ttf"),
+    );
     #[cfg(target_arch = "wasm32")]
     if let Err(error) = setup.saves.adopt::<Prefs>(
         "settings",
@@ -329,10 +318,10 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
     ) {
         eprintln!("Cannot import old settings: {error}");
     }
-    let settings = setup
-        .saves
-        .open_with_or_offline("settings", Prefs::default, load)
-        .debounce(0.2);
+    let mut settings = setup.saves.open("settings", Prefs::default).debounce(0.2);
+    let mut prefs = settings.get().clone();
+    prefs.normalize();
+    settings.set_if_changed(&prefs);
     #[cfg(not(target_arch = "wasm32"))]
     let benchmark =
         std::env::args().any(|arg| matches!(arg.as_str(), "--benchmark" | "--benchmark-60"));
@@ -355,6 +344,7 @@ volta::game!(
     Game::new("PROXY CLIMB — RPG DESTRUCTION")
         .window_size(1280, 800)
         .fixed_hz(120)
+        .max_delta(0.1)
         .tick_budget(std::time::Duration::from_millis(8))
         .min_size(460, 270)
         .fps_limit(

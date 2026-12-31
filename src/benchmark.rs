@@ -14,7 +14,7 @@ pub(super) struct Benchmark {
 }
 
 impl Benchmark {
-    pub fn update(&mut self, sim: &mut Sim) -> f32 {
+    pub fn update(&mut self, sim: &mut Sim) {
         let now = Instant::now();
         let dt = self
             .previous
@@ -61,6 +61,5 @@ impl Benchmark {
             self.frames.clear();
             self.elapsed = 0.;
         }
-        dt as f32
     }
 }

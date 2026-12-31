@@ -27,7 +27,7 @@ const HELP: &[&str] = &[
     "south of spawn",
     "goal: blow everything up",
 ];
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Prefs {
     pub sensitivity: f32,
@@ -147,8 +147,11 @@ impl Panel {
             scale,
         }
     }
+    fn transform(&self) -> volta::Transform2D {
+        volta::Transform2D::new(vec2(self.left, self.top), self.scale)
+    }
     fn local(&self, p: Vec2) -> Vec2 {
-        (p - vec2(self.left, self.top)) / self.scale
+        self.transform().unproject(p)
     }
 }
 struct Canvas<'a, 'pass> {
@@ -175,6 +178,9 @@ impl Canvas<'_, '_> {
         );
     }
     fn label(&mut self, x: f32, y: f32, text: &str, size: f32, color: u32) {
+        self.text(x, y, text, size, color, volta::Anchor::TopLeft)
+    }
+    fn text(&mut self, x: f32, y: f32, text: &str, size: f32, color: u32, anchor: volta::Anchor) {
         let s = self.scale;
         let bold = color == GOLD || size >= 14.;
         for i in 0..=u8::from(bold) {
@@ -182,15 +188,14 @@ impl Canvas<'_, '_> {
                 .text(text)
                 .at(self.o + vec2(x, y) * s + Vec2::X * i as f32 * 0.65)
                 .size(size * s)
-                .top_left()
+                .anchor(anchor)
                 .snap()
                 .color(Color::from_hex(color))
                 .draw(self.rc);
         }
     }
     fn centered(&mut self, x: f32, y: f32, text: &str, size: f32, color: u32) {
-        let w = self.font.text(text).size(self.scale * size).measure().width / self.scale;
-        self.label(x - w * 0.5, y, text, size, color)
+        self.text(x, y, text, size, color, volta::Anchor::TopCenter)
     }
     fn line(&mut self, a: (f32, f32), b: (f32, f32), width: f32, color: u32) {
         self.rc
@@ -224,11 +229,10 @@ impl Hud {
         if !self.expanded {
             return false;
         }
-        let screen_x = |v| panel.left + v * panel.scale;
-        let area = volta::Bounds::from_size(
-            vec2(screen_x(265.), panel.top + 232. * panel.scale),
-            vec2(152. * panel.scale, 36. * panel.scale),
-        );
+        let transform = panel.transform();
+        let screen_x = |v| transform.project(vec2(v, 0.)).x;
+        let area =
+            transform.project_bounds(volta::Bounds::from_size(vec2(265., 232.), vec2(152., 36.)));
         if let Some(position) = self
             .slider
             .slider(ctx.input, area, screen_x(282.)..=screen_x(410.))
