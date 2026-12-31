@@ -22,9 +22,7 @@ impl Panel {
 impl Hud {
     pub fn update_device(&mut self, ctx: &Context<'_>) {
         if ctx.input.actions.device() == Device::Touch || ctx.input.has_real_touch() {
-            let area = volta::Platform
-                .safe_area(ctx.dpi)
-                .bounds(ctx.size.x, ctx.size.y);
+            let area = ctx.safe_bounds();
             if self
                 .touch
                 .as_ref()

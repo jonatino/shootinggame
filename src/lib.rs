@@ -66,7 +66,6 @@ clips!(
 );
 
 struct ProxyClimb {
-    renderer: volta::RendererHandle<render::Renderer>,
     sounds: std::collections::HashMap<&'static str, volta::audio::SoundId>,
     #[cfg(not(target_arch = "wasm32"))]
     benchmark: Option<benchmark::Benchmark>,
@@ -85,6 +84,27 @@ impl ProxyClimb {
         self.hud.paused = true;
         self.sim.input = Controls::default();
         self.sim.player.jump_buffer = 0.;
+    }
+}
+impl ProxyClimb {
+    fn quality(&self) -> u8 {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.benchmark.is_some() {
+            return 0;
+        }
+        self.settings.get().quality()
+    }
+}
+impl volta::Renderer<ProxyClimb> for render::Renderer {
+    fn new(game: &ProxyClimb, draw: &mut volta::Draw) -> Self {
+        Self::new(draw, &game.sim.level, game.quality())
+    }
+    fn draw(&mut self, game: &ProxyClimb, draw: &mut volta::Draw) {
+        draw.clear(volta::Color::from_hex(0x8fb8d8));
+        if self.quality != game.quality() {
+            *self = Self::new(draw, &game.sim.level, game.quality());
+        }
+        self.draw(draw, &game.sim);
     }
 }
 impl Stage for ProxyClimb {
@@ -113,11 +133,13 @@ impl Stage for ProxyClimb {
         let touch = if !self.hud.paused
             && let Some(pad) = &mut self.hud.touch
         {
-            pad.sample(
+            let frame = pad.sample(
                 ctx.input.touches(),
                 touch::Seat::of(&self.sim),
                 !self.sim.combat.charges.is_empty(),
-            )
+            );
+            pad.apply(&frame, &mut ctx.input.actions);
+            frame
         } else {
             touch::Frame::default()
         };
@@ -173,14 +195,9 @@ impl Stage for ProxyClimb {
                 self.sim.combat.weapon = i
             }
         }
-        let fired = keys.actions.pressed_or_held("fire") || touch.fire;
+        let fired = keys.actions.pressed_or_held("fire");
         let stick = keys.actions.axis2("move");
-        let stick = if touch.stick.length_squared() > stick.length_squared() {
-            touch.stick
-        } else {
-            stick
-        };
-        let tap = keys.actions.pressed("fire") || touch.trigger;
+        let tap = keys.actions.pressed("fire");
         // A thumb has much less travel than a mouse. A 200 px swipe turns ~90°.
         let [dx, dy] = (keys.mouse_look() + touch.look * 3.).to_array();
         let s = &mut self.sim;
@@ -207,10 +224,7 @@ impl Stage for ProxyClimb {
             touch: self.hud.touch.is_some(),
             forward: -stick.y,
             side: stick.x,
-            sprint: keys.actions.pressed_or_held("sprint")
-                || touch.stick.length() >= touch::SPRINT_THRESHOLD,
-            space: keys.actions.pressed_or_held("jump"),
-            ctrl: keys.actions.pressed_or_held("crouch"),
+            sprint: keys.actions.pressed_or_held("sprint"),
             fire: fired,
             ..Controls::default()
         };
@@ -226,9 +240,8 @@ impl Stage for ProxyClimb {
         s.input.interact = a.pressed("interact");
         s.input.descend = a.pressed_or_held("descend");
         s.input.detonate = a.pressed("detonate");
-        if let Some(pad) = &mut self.hud.touch {
-            pad.apply_tick(&mut s.input);
-        }
+        s.input.space = a.pressed_or_held("jump");
+        s.input.ctrl = a.pressed_or_held("crouch");
         s.tick()
     }
     fn update(&mut self, ctx: &mut Context<'_>) {
@@ -243,27 +256,11 @@ impl Stage for ProxyClimb {
                     eprintln!("Unknown effect {sound}");
                     continue;
                 };
-                let priority = match sound {
-                    "kill" | "hurt" => 20,
-                    "explosion" | "cannon" => 10,
-                    _ => 0,
-                };
-                ctx.audio.play(id).priority(priority).volume(level);
+                ctx.audio.play(id).volume(level);
             }
         }
     }
     fn draw(&self, rc: &mut volta::Draw) {
-        rc.clear(volta::Color::from_hex(0x8fb8d8));
-        let quality = self.settings.get().quality();
-        #[cfg(not(target_arch = "wasm32"))]
-        let quality = if self.benchmark.is_some() { 0 } else { quality };
-        let create = |d: &mut volta::Draw| render::Renderer::new(d, &self.sim.level, quality);
-        rc.render(&self.renderer, create, |renderer, draw| {
-            if renderer.quality != quality {
-                *renderer = create(draw);
-            }
-            renderer.draw(draw, &self.sim);
-        });
         self.hud.draw(rc, &self.sim, self.settings.get());
     }
 }
@@ -300,7 +297,12 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
     let now = setup.now_ms;
     let mut sounds = std::collections::HashMap::new();
     for &(name, bytes) in CLIPS {
-        let mut sound = setup.sound(name, bytes)?;
+        let priority = match name {
+            "kill" | "hurt" => 20,
+            "explosion" | "cannon" => 10,
+            _ => 0,
+        };
+        let mut sound = setup.sound(name, bytes)?.priority(priority);
         if name == "hit" {
             sound = sound.cooldown(0.025).random_pitch(0.97..1.03);
         }
@@ -330,7 +332,6 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
     let sim = Sim::new(level::Level::load()?, now);
     let hud = Hud::paused();
     Ok(ProxyClimb {
-        renderer: Default::default(),
         #[cfg(not(target_arch = "wasm32"))]
         benchmark: benchmark.then(benchmark::Benchmark::default),
         sim,
@@ -356,7 +357,8 @@ volta::game!(
                 144
             }
         ),
-    start
+    start,
+    render::Renderer
 );
 
 #[cfg(test)]

@@ -1,8 +1,8 @@
 //! Screen-space controls. A finger owns the action it started on until it lifts,
 //! even when the player drags across the rest of the HUD.
-use crate::game::{Controls, Mode, Sim};
+use crate::game::{Mode, Sim};
 use volta::{
-    Bounds, Pinch, Vec2,
+    Actions, Bounds, Pinch, TouchStick, TouchTracker, Vec2,
     glam::vec2,
     input_system::{Touch, TouchPhase},
 };
@@ -116,7 +116,6 @@ impl Layout {
 }
 
 struct Finger {
-    id: u64,
     action: Action,
     start: Vec2,
     position: Vec2,
@@ -127,41 +126,37 @@ pub struct Frame {
     pub stick: Vec2,
     pub look: Vec2,
     pub pinch: Option<f32>,
-    pub trigger: bool,
-    pub fire: bool,
+    started: Vec<Action>,
     pub weapon_step: i32,
     pub pause: bool,
 }
 
 pub struct Pad {
     pub layout: Layout,
-    fingers: Vec<Finger>,
+    fingers: TouchTracker<Finger>,
     pinch: Pinch,
-    pending: Controls,
 }
 
 impl Pad {
     pub fn new(area: Bounds) -> Self {
         Self {
             layout: Layout::new(area),
-            fingers: Vec::new(),
+            fingers: TouchTracker::new(),
             pinch: Pinch::default(),
-            pending: Controls::default(),
         }
     }
 
     pub fn reset(&mut self) {
         self.fingers.clear();
         self.pinch = Pinch::default();
-        self.pending = Controls::default();
     }
 
     pub fn held(&self, action: Action) -> bool {
-        self.fingers.iter().any(|f| f.action == action)
+        self.fingers.values().any(|f| f.action == action)
     }
 
     pub fn stick(&self) -> (Vec2, Vec2) {
-        let Some(f) = self.fingers.iter().find(|f| f.action == Action::Move) else {
+        let Some(f) = self.fingers.values().find(|f| f.action == Action::Move) else {
             return (self.layout.stick, Vec2::ZERO);
         };
         // Keep the floating pad clear of the fire button on narrow screens.
@@ -176,8 +171,7 @@ impl Pad {
         if offset.x.abs() < offset.y.abs() * 0.15 {
             offset.x = 0.;
         }
-        let strength = ((offset.length() - 6.) / 40.).clamp(0., 1.);
-        (center, offset.normalize_or_zero() * strength)
+        (center, TouchStick::new(6., 40.).axis(offset))
     }
 
     pub fn sample(&mut self, touches: &[Touch], seat: Seat, planted: bool) -> Frame {
@@ -196,33 +190,29 @@ impl Pad {
                     Pause => frame.pause = true,
                     Previous => frame.weapon_step -= 1,
                     Next => frame.weapon_step += 1,
-                    Fire => frame.trigger = true,
-                    Jump => self.pending.jump = true,
-                    Down => self.pending.descend = true,
-                    Use => self.pending.interact = true,
-                    Detonate => self.pending.detonate = true,
-                    _ => {}
+                    Move | Look => {}
+                    _ => frame.started.push(action),
                 }
-                self.fingers.push(Finger {
-                    id: t.id,
-                    action,
-                    start: p,
-                    position: p,
-                });
-            } else if let Some(index) = self.fingers.iter().position(|f| f.id == t.id) {
-                let finger = &mut self.fingers[index];
-                if t.phase != TouchPhase::Cancelled {
-                    let delta = p - finger.position;
-                    match finger.action {
-                        Look => pan += delta,
-                        Fire => frame.look += delta,
-                        _ => {}
+                self.fingers.insert(
+                    t.id,
+                    Finger {
+                        action,
+                        start: p,
+                        position: p,
+                    },
+                );
+            } else {
+                self.fingers.track(t.id, t.phase, |finger| {
+                    if t.phase != TouchPhase::Cancelled {
+                        let delta = p - finger.position;
+                        match finger.action {
+                            Look => pan += delta,
+                            Fire => frame.look += delta,
+                            _ => {}
+                        }
+                        finger.position = p;
                     }
-                    finger.position = p;
-                }
-                if t.phase.is_terminal() {
-                    self.fingers.swap_remove(index);
-                }
+                });
             }
         }
         // Pinching only involves fingers on open ground, never the stick or FIRE.
@@ -230,27 +220,33 @@ impl Pad {
         frame.pinch = self
             .pinch
             .update(touches.iter(), |t| {
-                fingers.iter().any(|f| f.id == t.id && f.action == Look)
+                fingers.get(&t.id).is_some_and(|f| f.action == Look)
             })
             .map(|(ratio, _)| ratio);
         if !pinching && !self.pinch.active() {
             frame.look += pan;
         }
         frame.stick = self.stick().1;
-        frame.fire = frame.trigger || self.held(Fire);
         frame
     }
 
-    // A touch can start and end between fixed ticks. Only the first tick
-    // consumes its press. Brake, lift and descent also respond to a hold.
-    pub fn apply_tick(&mut self, input: &mut Controls) {
-        let press = std::mem::take(&mut self.pending);
-        input.jump |= press.jump;
-        input.interact |= press.interact;
-        input.detonate |= press.detonate;
-        input.descend |= press.descend || self.held(Action::Down);
-        input.space |= press.jump || self.held(Action::Jump);
-        input.ctrl |= press.descend || self.held(Action::Down);
+    pub fn apply(&self, frame: &Frame, actions: &mut Actions) {
+        use Action::*;
+        actions.set_axis2("move", frame.stick);
+        actions.set_held("sprint", frame.stick.length() >= SPRINT_THRESHOLD);
+        for (button, name) in [
+            (Jump, "jump"),
+            (Down, "descend"),
+            (Down, "crouch"),
+            (Use, "interact"),
+            (Detonate, "detonate"),
+            (Fire, "fire"),
+        ] {
+            actions.set_held(name, self.held(button));
+            if frame.started.contains(&button) {
+                actions.press(name);
+            }
+        }
     }
 }
 
@@ -284,13 +280,17 @@ mod tests {
                 finger(2, Started, 605., 249.),
             ],
         );
-        assert!(start.fire && start.trigger);
+        assert!(pad.held(Action::Fire) && start.started.contains(&Action::Fire));
         let drag = play(
             &mut pad,
             &[finger(1, Moved, 83., 220.), finger(2, Moved, 677., 226.)],
         );
         assert_eq!(drag.stick, Vec2::NEG_Y);
-        assert!(drag.stick.length() >= SPRINT_THRESHOLD && drag.fire && !drag.trigger);
+        assert!(
+            drag.stick.length() >= SPRINT_THRESHOLD
+                && pad.held(Action::Fire)
+                && !drag.started.contains(&Action::Fire)
+        );
         assert_eq!(drag.look, vec2(72., -23.));
         assert!(!pad.held(Action::Jump));
         assert!(drag.pinch.is_none());
@@ -298,7 +298,7 @@ mod tests {
             &mut pad,
             &[finger(2, Cancelled, 0., 0.), finger(1, Moved, 106., 284.)],
         );
-        assert!(!release.fire && release.stick.length() < SPRINT_THRESHOLD);
+        assert!(!pad.held(Action::Fire) && release.stick.length() < SPRINT_THRESHOLD);
         assert_eq!(release.look, Vec2::ZERO);
         assert_eq!(release.stick, vec2(0.5, 0.));
         let stop = play(&mut pad, &[finger(1, Ended, 106., 284.)]);
@@ -313,16 +313,34 @@ mod tests {
             events.extend([finger(id, Started, x, y), finger(id, Ended, x, y)]);
         }
         events.push(finger(4, Started, 677., 295.));
-        p.sample(&events, Seat::Foot, true);
-        p.sample(&[finger(4, Moved, 677., 295.)], Seat::Foot, true);
-        let tick = |p: &mut Pad| {
-            let mut input = Controls::default();
-            p.apply_tick(&mut input);
+        let mut a = Actions::default();
+        for name in [
+            "move", "sprint", "jump", "descend", "crouch", "interact", "detonate", "fire",
+        ] {
+            a.bind(name, []);
+        }
+        a.sample(&Default::default());
+        let frame = p.sample(&events, Seat::Foot, true);
+        p.apply(&frame, &mut a);
+        a.sample(&Default::default());
+        let frame = p.sample(&[finger(4, Moved, 677., 295.)], Seat::Foot, true);
+        p.apply(&frame, &mut a);
+        let mut clock = volta::simulation::FixedStep::new(120, 4);
+        let mut tick = |a: &mut Actions| {
+            let mut input = crate::game::Controls::default();
+            a.run(&mut clock, 1. / 120., |a| {
+                input.jump = a.pressed("jump");
+                input.space = a.pressed_or_held("jump");
+                input.ctrl = a.pressed_or_held("crouch");
+                input.interact = a.pressed("interact");
+                input.detonate = a.pressed("detonate");
+                input.descend = a.pressed_or_held("descend");
+            });
             input
         };
-        let first = tick(&mut p);
+        let first = tick(&mut a);
         assert!(first.jump && first.space && first.interact && first.detonate && first.descend);
-        let second = tick(&mut p);
+        let second = tick(&mut a);
         assert!(!second.jump && !second.space && !second.interact && !second.detonate);
         assert!(second.descend);
         let frame = p.sample(
@@ -336,7 +354,8 @@ mod tests {
         assert!(frame.pause);
         p.reset();
         p.sample(&[finger(4, Moved, 677., 295.)], Seat::Aircraft, false);
-        let cleared = tick(&mut p);
+        a.cancel_all();
+        let cleared = tick(&mut a);
         assert!(!cleared.space && !cleared.ctrl && !cleared.jump);
     }
 
@@ -369,7 +388,7 @@ mod tests {
             false,
         );
         assert_eq!(swipe.look.x, 105.);
-        assert!(!swipe.fire);
+        assert!(!swipe.started.contains(&Action::Fire));
     }
 
     #[test]
@@ -386,10 +405,8 @@ mod tests {
                     p.sample(&[finger(id as u64, Started, pos.x, pos.y)], seat, false);
                     assert!(p.held(action));
                 }
-                let mut input = Controls::default();
-                p.apply_tick(&mut input);
-                assert!(input.space && input.interact);
-                assert_eq!(input.ctrl, seat != Seat::Car);
+                assert!(p.held(Jump) && p.held(Use));
+                assert_eq!(p.held(Down), seat != Seat::Car);
                 assert_eq!(p.held(Fire), seat == Seat::Foot);
             }
         }
