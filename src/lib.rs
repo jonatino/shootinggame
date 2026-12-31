@@ -231,16 +231,13 @@ fn bind_actions(a: &mut volta::Actions) {
         ("detonate", Key::F, GamepadButton::North),
         ("descend", Key::C, GamepadButton::East),
     ] {
-        a.bind(name, [Control::Key(key), Control::Button(button)]);
+        a.bind(name, (key, button));
     }
     a.bind(
         "fire",
-        [
-            Control::Mouse(volta::MouseButton::Left),
-            Control::right_trigger(0.5, 0.35),
-        ],
+        (volta::MouseButton::Left, Control::right_trigger(0.5, 0.35)),
     );
-    a.bind("look", [Control::RIGHT_STICK]);
+    a.bind("look", Control::RIGHT_STICK);
     a.bind(
         "zoom",
         [
@@ -248,33 +245,26 @@ fn bind_actions(a: &mut volta::Actions) {
             Control::button_axis(GamepadButton::Down, GamepadButton::Up),
         ],
     );
-    a.bind(
-        "mute",
-        [Control::Key(Key::M), Control::Button(GamepadButton::Back)],
-    );
+    a.bind("mute", (Key::M, GamepadButton::Back));
     for (action, button) in [
         ("pause", GamepadButton::Start),
         ("next_weapon", GamepadButton::Right),
         ("prev_weapon", GamepadButton::Left),
     ] {
-        a.bind(action, [Control::Button(button)]);
+        a.bind(action, button);
     }
     a.bind("move", [Control::WASD, Control::LEFT_STICK]);
     a.bind(
         "sprint",
-        [
-            Control::Key(Key::LeftShift),
-            Control::Key(Key::RightShift),
-            Control::Button(GamepadButton::LeftStick),
-        ],
+        (Key::LeftShift, Key::RightShift, GamepadButton::LeftStick),
     );
     a.bind(
         "crouch",
-        [
-            Control::Key(Key::LeftControl),
-            Control::Key(Key::RightControl),
-            Control::Button(GamepadButton::RightShoulder),
-        ],
+        (
+            Key::LeftControl,
+            Key::RightControl,
+            GamepadButton::RightShoulder,
+        ),
     );
 }
 fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
