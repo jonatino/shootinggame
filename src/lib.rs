@@ -51,7 +51,11 @@ impl ProxyClimb {
         let was_touch = self.hud.touch.is_some();
         let was_pad = self.sim.prompts.gamepad;
         self.hud.update_device(ctx);
-        if ctx.input.device_changed() || was_touch != self.hud.touch.is_some() {
+        let touch_changed = was_touch != self.hud.touch.is_some();
+        if touch_changed {
+            self.hud.slider.cancel();
+        }
+        if ctx.input.device_changed() || touch_changed {
             let device = if self.hud.touch.is_some() {
                 volta::actions::Device::Touch
             } else {
@@ -149,14 +153,14 @@ impl ProxyClimb {
             touch: self.hud.touch.is_some(),
             forward: -stick.y,
             side: stick.x,
-            sprint: input.pressed_or_held("sprint"),
-            fire: input.pressed_or_held("fire"),
+            sprint: input.down("sprint"),
+            fire: input.down("fire"),
             jump: input.pressed("jump"),
             interact: input.pressed("interact"),
-            descend: input.pressed_or_held("descend"),
+            descend: input.down("descend"),
             detonate: input.pressed("detonate"),
-            space: input.pressed_or_held("jump"),
-            ctrl: input.pressed_or_held("crouch"),
+            space: input.down("jump"),
+            ctrl: input.down("crouch"),
         };
         true
     }
@@ -205,7 +209,7 @@ impl Stage for ProxyClimb {
     }
     fn draw(&self, rc: &mut volta::Draw) {
         self.hud.draw(rc, &self.sim, &self.settings);
-        if rc.save_failed() {
+        if self.settings.error().is_some() {
             volta::font::Font::shaped(16.)
                 .text("Settings not saved")
                 .centered(volta::vec2(
@@ -300,8 +304,7 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
         .normalize(Prefs::normalize)
         .debounce(0.2);
     #[cfg(not(target_arch = "wasm32"))]
-    let benchmark =
-        std::env::args().any(|arg| matches!(arg.as_str(), "--benchmark" | "--benchmark-60"));
+    let benchmark = volta::arg("benchmark").is_some() || benchmark_60();
     #[cfg(not(target_arch = "wasm32"))]
     let now = if benchmark { 41 } else { now };
     let sim = Sim::new(
@@ -317,6 +320,11 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
         settings,
     })
 }
+
+fn benchmark_60() -> bool {
+    cfg!(not(target_arch = "wasm32")) && volta::arg("benchmark-60").is_some()
+}
+
 volta::game!(
     Game::new("PROXY CLIMB — RPG DESTRUCTION")
         .window_size(1280, 800)
@@ -324,15 +332,11 @@ volta::game!(
         .max_delta(0.1)
         .tick_budget(std::time::Duration::from_millis(8))
         .min_size(460, 270)
-        .frame_rate(volta::FrameRate::Fixed(
-            if cfg!(not(target_arch = "wasm32"))
-                && std::env::args().any(|arg| arg == "--benchmark-60")
-            {
-                60
-            } else {
-                144
-            }
-        )),
+        .frame_rate(volta::FrameRate::Fixed(if benchmark_60() {
+            60
+        } else {
+            144
+        })),
     start,
     render::Renderer
 );

@@ -91,17 +91,17 @@ impl Layout {
 
     fn hit(&self, p: Vec2, seat: Seat, planted: bool) -> Action {
         use Action::*;
-        if self.pause.contains(p) {
+        if self.pause.hit(p) {
             return Pause;
         }
-        if seat == Seat::Foot && self.weapon.contains(p) {
+        if seat == Seat::Foot && self.weapon.hit(p) {
             return if p.x < self.weapon.start_x + 44. {
                 Previous
             } else {
                 Next
             };
         }
-        if planted && self.blast.contains(p) {
+        if planted && self.blast.hit(p) {
             return Detonate;
         }
         for (action, center, r) in self.buttons(seat) {
@@ -354,10 +354,10 @@ mod tests {
         feed(&mut p, &events, &mut a, Seat::Foot, true);
         assert!(
             a.pressed("jump")
-                && a.pressed_or_held("jump")
+                && a.down("jump")
                 && a.pressed("interact")
                 && a.pressed("detonate")
-                && a.pressed_or_held("descend")
+                && a.down("descend")
         );
         feed(
             &mut p,
@@ -366,7 +366,7 @@ mod tests {
             Seat::Foot,
             true,
         );
-        assert!(!a.pressed_or_held("jump") && !a.pressed("interact") && !a.pressed("detonate"));
+        assert!(!a.down("jump") && !a.pressed("interact") && !a.pressed("detonate"));
         assert!(a.held("descend"));
         let frame = feed(
             &mut p,
@@ -388,7 +388,7 @@ mod tests {
             false,
         );
         a.clear_touches();
-        assert!(!a.pressed_or_held("jump") && !a.pressed_or_held("crouch"));
+        assert!(!a.down("jump") && !a.down("crouch"));
     }
 
     #[test]

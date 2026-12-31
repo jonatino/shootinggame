@@ -20,11 +20,10 @@ impl Hud {
                 .as_ref()
                 .is_none_or(|pad| pad.layout.area != area)
             {
-                self.slider.cancel();
                 self.touch = Some(Pad::new(area));
             }
-        } else if self.touch.take().is_some() {
-            self.slider.cancel();
+        } else {
+            self.touch = None;
         }
     }
 

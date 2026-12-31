@@ -646,7 +646,7 @@ impl Renderer {
                 }
             })
         });
-        let (depth, _) = self.depth.prepare(&gpu, 1, false);
+        let depth = self.depth.prepare(&gpu);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         self.pass.render(
             gpu.queue,
