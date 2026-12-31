@@ -3,6 +3,7 @@ mod mobile;
 use volta::{Draw, font::Font, rect, rgb};
 use volta::{Vec2, glam::vec2};
 
+const PLAY: volta::Bounds = rect(28., 133., 384., 44.);
 const GOLD: u32 = 0xffd479;
 const PALE: u32 = 0xe8e4da;
 const WHITE: u32 = 0xffffff;
@@ -121,10 +122,9 @@ impl Setting {
 #[derive(Default)]
 pub struct Hud {
     pub expanded: bool,
-    pub paused: bool,
     pub played: bool,
     pub sound: bool,
-    pub mouse: Vec2,
+    play_hovered: bool,
     pub slider: volta::Drag,
     pub touch: Option<touch::Pad>,
 }
@@ -175,17 +175,20 @@ impl Canvas<'_, '_> {
         self.text(x, y, text, size, color, volta::Anchor::TopLeft)
     }
     fn text(&mut self, x: f32, y: f32, text: &str, size: f32, color: u32, anchor: volta::Anchor) {
-        let bold = color == GOLD || size >= 14.;
-        for i in 0..=u8::from(bold) {
-            self.font
-                .text(text)
-                .at(vec2(x, y) + Vec2::X * i as f32 * 0.65)
-                .size(size)
-                .anchor(anchor)
-                .snap()
-                .color(rgb(color))
-                .draw(self.rc);
-        }
+        let label = self
+            .font
+            .text(text)
+            .at(vec2(x, y))
+            .size(size)
+            .anchor(anchor)
+            .snap()
+            .color(rgb(color));
+        let label = if color == GOLD || size >= 14. {
+            label.bold()
+        } else {
+            label
+        };
+        label.draw(self.rc);
     }
     fn centered(&mut self, x: f32, y: f32, text: &str, size: f32, color: u32) {
         self.text(x, y, text, size, color, volta::Anchor::TopCenter)
@@ -195,25 +198,17 @@ impl Canvas<'_, '_> {
     }
 }
 impl Hud {
-    pub fn paused() -> Self {
-        Self {
-            paused: true,
-            ..Default::default()
-        }
-    }
     pub fn menu(&mut self, ctx: &volta::Context<'_>, prefs: &mut volta::AutoSave<Prefs>) -> bool {
         if let Some(pad) = &self.touch {
             return self.touch_menu(ctx, prefs, pad.layout.area);
         }
-        let panel = desktop_panel(ctx.size, self.expanded);
-        let [x, y] = panel.unproject(self.mouse).to_array();
-        let click = ctx.input.mouse_pressed(volta::MouseButton::Left);
-        if ctx.input.key_pressed(volta::Key::Enter)
-            || click && (28.0..412.).contains(&x) && (133.0..177.).contains(&y)
-        {
+        let panel = desktop_panel(ctx.size(), self.expanded);
+        let input = ctx.input.in_panel(panel);
+        self.play_hovered = input.hovered(PLAY);
+        if ctx.input.key_pressed(volta::Key::Enter) || input.clicked(PLAY) {
             return true;
         }
-        if click && (28.0..412.).contains(&x) && (191.0..231.).contains(&y) {
+        if input.clicked(rect(28., 191., 384., 40.)) {
             self.slider.cancel();
             self.expanded = !self.expanded;
             return false;
@@ -231,15 +226,16 @@ impl Hud {
             set_sensitivity(prefs, position);
             return false;
         }
-        if click && (23.0..417.).contains(&x) {
-            let setting = match y as i32 {
-                270..=304 => Setting::Invert,
-                306..=342 => Setting::Jump,
-                345..=381 => Setting::Motion,
-                384..=423 => Setting::Graphics,
-                _ => return false,
-            };
-            setting.toggle(prefs.edit());
+        for (y, height, setting) in [
+            (270., 35., Setting::Invert),
+            (306., 37., Setting::Jump),
+            (345., 37., Setting::Motion),
+            (384., 40., Setting::Graphics),
+        ] {
+            if input.clicked(rect(23., y, 394., height)) {
+                setting.toggle(prefs.edit());
+                break;
+            }
         }
         false
     }
@@ -332,8 +328,9 @@ impl Hud {
         c.round(width - 32. - l, height - 132., l + 20., 28., DARK, 0.91);
         c.label(width - 22. - l, height - 127., &count, 12., GOLD);
         c.round(width - 216., height - 97., 204., 85., DARK, 0.95);
+        let paused = !self.played || c.rc.paused();
         let rate = c.rc.fps();
-        let color = if self.paused {
+        let color = if paused {
             0xa7b0b8
         } else if rate >= 54. {
             0x6ee7a2
@@ -342,7 +339,7 @@ impl Hud {
         } else {
             0xff756b
         };
-        let (fps, ms) = if self.paused {
+        let (fps, ms) = if paused {
             ("PAUSED".to_owned(), "— ms".to_owned())
         } else if rate > 0. {
             (
@@ -381,6 +378,7 @@ impl Hud {
         }
     }
     pub fn draw(&self, rc: &mut Draw, sim: &game::Sim, prefs: &Prefs) {
+        let paused = !self.played || rc.paused();
         let [w, h] = rc.size().to_array();
         let scale = (w / 800.).min(h / 580.).clamp(0.45, 1.);
         let mut c = Canvas {
@@ -395,9 +393,9 @@ impl Hud {
         } else {
             0xe25a4a
         };
-        if let Some(pad) = &self.touch {
-            if self.paused {
-                self.draw_touch_menu(&mut c, pad.layout.area, prefs);
+        if self.touch.is_some() {
+            if paused {
+                self.draw_touch_menu(&mut c, prefs);
                 return;
             }
         } else {
@@ -414,9 +412,7 @@ impl Hud {
             c.box_at(cx - 1., cy - 9., 2., 18., 0xffd28c, 0.85);
             c.box_at(cx - 9., cy - 1., 18., 2., 0xffd28c, 0.85);
         }
-        if !self.paused
-            && let Some(point) = sim.target
-        {
+        if !paused && let Some(point) = sim.target {
             // Use the rendered camera, including its shoulder offset and boom
             // collision. The chevron marks the grip or the actual landing.
             let cam = &sim.camera;
@@ -465,7 +461,7 @@ impl Hud {
             pad.draw(&mut c, sim, hc);
             return;
         }
-        if !sim.hint.is_empty() && !self.paused {
+        if !sim.hint.is_empty() && !paused {
             let (size, text_width) = c.hint_size(&sim.hint, stats_left - 46., 15.);
             let width = text_width + 30.;
             let cx = cx.min(stats_left - width * 0.5).max(width * 0.5 + 6.);
@@ -473,7 +469,7 @@ impl Hud {
             c.round(cx - width * 0.5, y, width, 32., DARK, 0.88);
             c.centered(cx, y + (30. - size) * 0.5, &sim.hint, size, PALE)
         }
-        if !self.paused {
+        if !paused {
             return;
         }
         c.box_at(0., 0., w, h, 0x050608, 0.68);
@@ -503,15 +499,10 @@ impl Hud {
                 13.,
                 0xb8c5cf,
             );
-            let [mx, my] = panel.unproject(self.mouse).to_array();
-            let hover = (28.0..412.).contains(&mx) && (133.0..177.).contains(&my);
-            c.round(
-                28.,
-                133.,
-                384.,
-                44.,
-                if hover { 0xffe5ad } else { GOLD },
-                1.,
+            c.rc.rounded_rect(
+                PLAY,
+                5.,
+                rgb(if self.play_hovered { 0xffe5ad } else { GOLD }),
             );
             c.centered(
                 220.,

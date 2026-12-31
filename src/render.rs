@@ -164,7 +164,7 @@ fn transform(pos: Vec3, q: Quat, size: Vec3) -> Mat4 {
     Mat4::from_scale_rotation_translation(size, q, pos)
 }
 fn render_scale(rc: &volta::Draw, quality: u8) -> f32 {
-    rc.dpi_scale().min(match quality {
+    rc.dpi().min(match quality {
         0 => 2.,
         1 => 1.5,
         _ => 1.,

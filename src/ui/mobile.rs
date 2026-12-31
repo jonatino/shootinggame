@@ -1,6 +1,6 @@
 use super::*;
 use crate::touch::{Action, Pad, Seat};
-use volta::{Bounds, actions::Device, input_system::TouchPhase};
+use volta::{Bounds, actions::Device};
 
 const PANEL: u32 = 0x0c1116;
 const SLATE: u32 = 0x202c37;
@@ -37,7 +37,7 @@ impl Hud {
         let panel = mobile_panel(area, self.expanded);
         if self.expanded {
             let screen = |x, y| panel.project(vec2(x, y));
-            let track = Bounds::from_points(screen(166., 54.), screen(342., 98.));
+            let track = panel.project_bounds(rect(166., 54., 176., 44.));
             if let Some(value) =
                 self.slider
                     .slider(ctx.input, track, screen(181., 0.).x..=screen(322., 0.).x)
@@ -46,41 +46,43 @@ impl Hud {
                 return false;
             }
         }
-        let Some(t) = ctx
-            .input
-            .touches()
-            .iter()
-            .find(|t| t.is_real_touch() && t.phase == TouchPhase::Started)
-        else {
-            return false;
-        };
-        let [x, y] = panel.unproject(t.position).to_array();
-        if !(8.0..340.).contains(&x) {
-            return false;
-        }
+        let input = ctx.input.in_panel(panel);
         if self.expanded {
-            match y as i32 {
-                5..=53 if x > 238. => self.expanded = false,
-                98..=141 => Setting::Invert.toggle(prefs.edit()),
-                142..=185 => Setting::Jump.toggle(prefs.edit()),
-                186..=229 => Setting::Motion.toggle(prefs.edit()),
-                230..=273 => Setting::Graphics.toggle(prefs.edit()),
-                _ => {}
-            }
-        } else if (128.0..180.).contains(&y) {
-            return true;
-        } else if (188.0..240.).contains(&y) {
-            if x < 174. {
-                self.expanded = true;
+            if input.clicked(rect(238., 5., 102., 49.)) {
+                self.expanded = false;
             } else {
+                for (i, setting) in [
+                    Setting::Invert,
+                    Setting::Jump,
+                    Setting::Motion,
+                    Setting::Graphics,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if input.clicked(rect(8., 98. + i as f32 * 44., 332., 44.)) {
+                        setting.toggle(prefs.edit());
+                        break;
+                    }
+                }
+            }
+        } else {
+            let play = rect(8., 128., 332., 52.);
+            let (settings, sound) = rect(8., 188., 332., 52.).split_horizontal(166.);
+            if input.pressed_in(play) {
+                return true;
+            }
+            if input.clicked(settings) {
+                self.expanded = true;
+            } else if input.clicked(sound) {
                 self.sound = !self.sound;
             }
         }
         false
     }
 
-    pub(super) fn draw_touch_menu(&self, c: &mut Canvas, area: Bounds, prefs: &Prefs) {
-        let panel = mobile_panel(area, self.expanded);
+    pub(super) fn draw_touch_menu(&self, c: &mut Canvas, prefs: &Prefs) {
+        let panel = mobile_panel(c.rc.safe_bounds(), self.expanded);
         let size = c.rc.size();
         c.box_at(0., 0., size.x, size.y, 0x050608, 0.54);
         c.transformed(panel, |c| {

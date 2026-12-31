@@ -22,49 +22,6 @@ use game::{Controls, Sim};
 use ui::{Hud, Prefs};
 use volta::{AutoSave, Context, Game, Key, SavePass, Setup, Stage};
 
-macro_rules! clips {
-    ($($key:literal),* $(,)?) => {
-        const CLIPS: &[(&str, &[u8])] = &[
-            $(($key, include_bytes!(concat!("../assets/sfx/", $key, ".ogg"))),)*
-        ];
-    };
-}
-clips!(
-    "pistol",
-    "rifle",
-    "shotgun",
-    "rpg",
-    "cannon",
-    "crash",
-    "crash-10",
-    "crash-20",
-    "crash-30",
-    "crash-40",
-    "crash-50",
-    "crash-60",
-    "crash-70",
-    "crash-80",
-    "crash-90",
-    "crumble",
-    "crumble-30",
-    "crumble-40",
-    "crumble-50",
-    "crumble-60",
-    "crumble-70",
-    "crumble-80",
-    "crumble-90",
-    "explosion",
-    "glass",
-    "glass-25",
-    "glass-50",
-    "glass-75",
-    "hit",
-    "hurt",
-    "jump",
-    "kill",
-    "pickup"
-);
-
 struct ProxyClimb {
     #[cfg(not(target_arch = "wasm32"))]
     benchmark: Option<benchmark::Benchmark>,
@@ -78,20 +35,19 @@ impl ProxyClimb {
         if let Some(pad) = &mut self.hud.touch {
             pad.reset();
         }
-        self.hud.paused = true;
         self.sim.input = Controls::default();
         self.sim.player.jump_buffer = 0.;
     }
     fn controls(&mut self, ctx: &mut Context<'_>) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(bench) = &mut self.benchmark {
-            self.hud.paused = false;
+            self.hud.played = true;
             if ctx.first_update() {
                 bench.update(&mut self.sim);
             }
             return true;
         }
-        self.hud.mouse = ctx.input.mouse_position();
+        let paused = !self.hud.played || ctx.paused();
         let was_touch = self.hud.touch.is_some();
         let was_pad = self.sim.prompts.gamepad;
         self.hud.update_device(ctx);
@@ -104,9 +60,7 @@ impl ProxyClimb {
             self.sim.prompts =
                 game::Prompts::new(device, |name| ctx.input.prompt_for(name, device));
         }
-        let touch = if !self.hud.paused
-            && let Some(pad) = &mut self.hud.touch
-        {
+        let touch = if !paused && let Some(pad) = &mut self.hud.touch {
             pad.update(
                 ctx.input,
                 touch::Seat::of(&self.sim),
@@ -122,7 +76,7 @@ impl ProxyClimb {
         if ctx.input.interrupted()
             || ctx.input.key_pressed(Key::Escape)
             || touch.pause
-            || (start && !self.hud.paused)
+            || (start && !paused)
             || ctx.input.mouse_capture_lost()
             || (was_pad && ctx.input.gamepad_disconnected())
         {
@@ -131,7 +85,7 @@ impl ProxyClimb {
             ctx.pause();
             return false;
         }
-        if self.hud.paused {
+        if paused {
             let resume = gamepad && (start || ctx.input.pressed("jump"));
             ctx.pause();
             if resume || self.hud.menu(ctx, &mut self.settings) {
@@ -139,7 +93,6 @@ impl ProxyClimb {
                 if use_mouse {
                     ctx.input.capture_mouse(true);
                 }
-                self.hud.paused = false;
                 self.hud.played = true;
                 self.sim.player.prev = self.sim.player.pos;
             }
@@ -258,7 +211,10 @@ impl Stage for ProxyClimb {
         if rc.save_failed() {
             volta::font::Font::shaped(16.)
                 .text("Settings not saved")
-                .centered(volta::glam::vec2(rc.center().x, 22.))
+                .centered(volta::vec2(
+                    rc.safe_bounds().center_x(),
+                    rc.safe_bounds().start_y + 22.,
+                ))
                 .color(volta::rgb(0xffbc80))
                 .draw(rc);
         }
@@ -318,30 +274,33 @@ fn bind_actions(a: &mut volta::Actions) {
 fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
     bind_actions(&mut setup.actions);
     let now = setup.now_ms;
-    for &(name, bytes) in CLIPS {
-        let priority = match name {
-            "kill" | "hurt" => 20,
-            "explosion" | "cannon" => 10,
-            _ => 0,
-        };
-        let sound = setup.sound(name, bytes)?.priority(priority);
-        if name == "hit" {
-            sound.cooldown(0.025).random_pitch(0.97..1.03);
-        }
+    setup.sounds(volta::sounds!("sfx/";
+        "pistol", "rifle", "shotgun", "rpg",
+        "crash", "crash-10", "crash-20", "crash-30", "crash-40", "crash-50",
+        "crash-60", "crash-70", "crash-80", "crash-90",
+        "crumble", "crumble-30", "crumble-40", "crumble-50", "crumble-60",
+        "crumble-70", "crumble-80", "crumble-90",
+        "glass", "glass-25", "glass-50", "glass-75", "jump", "pickup",
+    ))?;
+    for &(name, bytes) in volta::sounds!("sfx/"; "kill", "hurt") {
+        setup.sound(name, bytes)?.priority(20);
     }
+    for &(name, bytes) in volta::sounds!("sfx/"; "explosion", "cannon") {
+        setup.sound(name, bytes)?.priority(10);
+    }
+    setup
+        .sound("hit", volta::sound!("sfx/hit.ogg"))?
+        .cooldown(0.025)
+        .random_pitch(0.97..1.03);
     setup.set_effect_limit(48);
     setup.font(
         "DejaVu Sans Mono",
         include_bytes!("../assets/DejaVuSansMono.ttf"),
     );
-    #[cfg(target_arch = "wasm32")]
-    if let Err(error) = setup.saves.adopt::<Prefs>(
-        "settings",
-        &volta::Storage::browser("proxy-climb.settings.v1"),
-    ) {
-        eprintln!("Cannot import old settings: {error}");
-    }
-    let mut settings = setup.saves.open("settings", Prefs::default).debounce(0.2);
+    let mut settings = setup
+        .saves
+        .open_from("settings", Prefs::default, "proxy-climb.settings.v1")
+        .debounce(0.2);
     let mut prefs = settings.clone();
     prefs.normalize();
     settings.set_if_changed(&prefs);
@@ -355,12 +314,11 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
         now,
         game::Prompts::new(setup.actions.device(), |name| setup.actions.prompt(name)),
     );
-    let hud = Hud::paused();
     Ok(ProxyClimb {
         #[cfg(not(target_arch = "wasm32"))]
         benchmark: benchmark.then(benchmark::Benchmark::default),
         sim,
-        hud,
+        hud: Hud::default(),
         settings,
     })
 }
