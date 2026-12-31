@@ -38,6 +38,7 @@ impl Controls {
 }
 
 pub struct Prompts {
+    pub gamepad: bool,
     pub jump: Prompt,
     pub interact: Prompt,
     pub descend: Prompt,
@@ -56,6 +57,7 @@ impl Prompts {
         };
         let label = |name, caption| actions.prompt_for(name, device).touch_label(caption);
         Self {
+            gamepad: device == Device::Gamepad,
             jump: label("jump", "JUMP"),
             interact: label("interact", "USE"),
             descend: label("descend", "DOWN"),
@@ -168,7 +170,6 @@ pub struct Sim {
     pub auto_jump: bool,
     pub motion: f32,
     pub presented: Vec3,
-    pub alpha: f32,
 }
 pub use volta::math::damping as blend;
 pub fn smooth(t: f32) -> f32 {
@@ -223,7 +224,6 @@ impl Sim {
             auto_jump: true,
             motion: 1.,
             presented: SPAWN,
-            alpha: 0.,
         };
         sim.present(1. / 60., 1.);
         sim
@@ -384,8 +384,11 @@ impl Sim {
         self.input.descend = false;
         self.input.detonate = false;
     }
+    pub fn render_positions(&self, alpha: f32) -> (Vec3, Vec3) {
+        let player = self.player.prev.lerp(self.player.pos, alpha);
+        (player, self.camera.pos + (player - self.presented))
+    }
     pub fn present(&mut self, dt: f32, alpha: f32) {
-        self.alpha = alpha;
         let p = &self.player;
         self.presented = p.prev.lerp(p.pos, alpha);
         // Ease into a higher view so the next ledge stays in sight. Limit

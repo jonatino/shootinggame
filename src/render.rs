@@ -171,12 +171,14 @@ fn render_scale(rc: &volta::Draw, quality: u8) -> f32 {
     })
 }
 impl Renderer {
-    pub fn new(draw: &mut volta::Draw, level: &Level, quality: u8) -> Self {
+    pub fn new(draw: &mut volta::Draw, level: &Level, quality: u8) -> Result<Self, String> {
         let composite =
             draw.shader_named("src/composite.wgsl", include_str!("composite.wgsl"), &[]);
         let mut output = RenderTarget::default();
         let scale = render_scale(draw, quality);
-        let gpu = output.prepare(draw, scale).expect("Volta mesh device");
+        let gpu = output
+            .prepare(draw, scale)
+            .ok_or("Volta mesh device unavailable")?;
         let (w, h) = gpu.size;
         let device = gpu.device;
         let pass = mesh::MeshPass::new(
@@ -244,7 +246,7 @@ impl Renderer {
                 })
             })
             .collect();
-        Self {
+        Ok(Self {
             output,
             composite,
             depth,
@@ -261,7 +263,7 @@ impl Renderer {
             effects,
             track_data: vec![],
             belt_phase: Default::default(),
-        }
+        })
     }
     fn sync(&mut self, sim: &Sim) {
         self.surfaces.retain(|id, _| sim.world.find(*id).is_some());
@@ -301,6 +303,7 @@ impl Renderer {
         }
     }
     pub fn draw(&mut self, draw: &mut volta::Draw, sim: &Sim) {
+        let alpha = draw.alpha();
         let scale = render_scale(draw, self.quality);
         let Some(gpu) = self.output.prepare(draw, scale) else {
             return;
@@ -330,7 +333,7 @@ impl Renderer {
         }
         let s = &sim.level;
         let cam = &sim.camera;
-        let eye = cam.pos;
+        let (position, eye) = sim.render_positions(alpha);
         let aspect = w as f32 / h as f32;
         let view = directx::perspective(cam.fov.to_radians(), aspect, 0.1, 500.)
             * view::look_to_mat4(eye, cam.dir, Vec3::Y);
@@ -386,7 +389,7 @@ impl Renderer {
             let alpha = if b.sleeping || b.grid.fixed {
                 1.
             } else {
-                ((sim.ticks % 2) as f32 + sim.alpha) * 0.5
+                ((sim.ticks % 2) as f32 + alpha) * 0.5
             };
             let model = transform(
                 b.prev_origin.lerp(b.grid.origin, alpha),
@@ -493,7 +496,7 @@ impl Renderer {
                 scene.model(&s.pack, Mat4::from_rotation_translation(q, pos));
             }
         }
-        scene.player(sim);
+        scene.player(sim, position);
         for c in &sim.combat.charges {
             let q = Quat::from_rotation_arc(Vec3::Z, c.out.normalize_or_zero());
             scene.shape(
@@ -556,7 +559,7 @@ impl Renderer {
                     false,
                 );
             } else {
-                let lag = (1. - sim.alpha) * STEP;
+                let lag = (1. - alpha) * STEP;
                 let tip = p.pos - p.vel * lag;
                 let len = ((2.5 - p.life - lag) * p.vel.length()).clamp(0.02, 1.1);
                 scene.line(
@@ -753,10 +756,10 @@ impl<'a> Scene<'a, '_> {
             self.node(node, axis * m);
         }
     }
-    fn player(&mut self, sim: &Sim) {
+    fn player(&mut self, sim: &Sim, position: Vec3) {
         let p = &sim.player;
         let s = &sim.level;
-        let axis = Mat4::from_rotation_translation(Quat::from_rotation_y(p.heading), sim.presented);
+        let axis = Mat4::from_rotation_translation(Quat::from_rotation_y(p.heading), position);
         match p.mode {
             Mode::Drive(i) => {
                 let v = &sim.vehicles[i];

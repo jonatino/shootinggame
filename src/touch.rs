@@ -70,6 +70,9 @@ impl Layout {
         }
     }
 
+    pub fn transform(&self) -> volta::Transform2D {
+        volta::Transform2D::new(self.area.start(), self.scale)
+    }
     pub fn buttons(&self, seat: Seat) -> impl Iterator<Item = (Action, Vec2, f32)> {
         use Action::*;
         [
@@ -192,7 +195,7 @@ impl Pad {
         let mut pan = Vec2::ZERO;
         let pinching = self.pinch.active();
         for t in touches.iter().filter(|t| t.is_real_touch()) {
-            let p = (t.position - self.layout.area.start()) / self.layout.scale;
+            let p = self.layout.transform().unproject(t.position);
             if t.phase == TouchPhase::Started {
                 let action = self.layout.hit(p, seat, planted);
                 if action != Look && self.held(action) {
