@@ -12,7 +12,7 @@ python3 -m http.server 8080 --bind 127.0.0.1
 
 Open [localhost:8080](http://127.0.0.1:8080/). The checked-in browser build runs without a Rust toolchain or access to the engine repository.
 
-To build from source, use Rust 2024, CMake, a C/C++ toolchain and Git access to [Volta Engine](https://github.com/VoltaSoftware/volta-engine). The Cargo manifest and lockfile pin Volta and its wgpu patches. See the engine's [native prerequisites](https://github.com/VoltaSoftware/volta-engine/blob/bbfbf9392a49b4c5e7da3e34fffc38c678b5b8d0/docs/platforms.md) for platform packages. With a sibling engine checkout and Bun you can also run `../volta-engine/volta run`.
+To build from source, use Rust 2024, CMake, a C/C++ toolchain and Git access to [Volta Engine](https://github.com/VoltaSoftware/volta-engine). The Cargo manifest and lockfile pin Volta and its wgpu patches. See the engine's [native prerequisites](https://github.com/VoltaSoftware/volta-engine/blob/38e3c4d0da996f2a2a42a14371835eaf98995ad4/docs/platforms.md) for platform packages. With a sibling engine checkout and Bun you can also run `../volta-engine/volta run`.
 
 ## Controls
 
@@ -44,13 +44,28 @@ Click Play or press Enter. Hold the right mouse button to look around when point
 | Hang in place | Release movement |
 | Boost up or pull over a lip | Space while climbing |
 | Hang from an edge, descend, drop immediately | Face out and tap C, hold C, press S |
-| Aim, fire, adjust camera distance | Mouse, left button, scroll wheel |
+| Aim, fire, adjust camera distance | Mouse, left button, scroll wheel or − and = |
 | Pistol, rifle, shotgun, machine RPG, A-10 cannon | 1–5 |
 | Select charges, plant, detonate in order | 6, left button, F |
 | Pick up health or a weapon, enter or exit a vehicle | E |
 | Accelerate or reverse, steer, brake | W/S, A/D, Space |
 | Fly forward or back, yaw, rise or descend | W/S, A/D, Space/Ctrl |
 | Toggle sound, pause and change settings | M, Esc |
+
+### Controller
+
+Press Start or the bottom face button to play. Press Start to pause or resume. The HUD follows the last device you used.
+
+| Action | Input |
+| --- | --- |
+| Move, sprint, look | Left stick, press left stick, right stick |
+| Jump, climb up, brake or rise | Bottom face button |
+| Grab a ledge or climb down | Right face button |
+| Pick up an item, enter or exit a vehicle | Left face button |
+| Fire or plant a charge, detonate | Right trigger, top face button |
+| Switch weapons, adjust camera distance | D-pad left or right, D-pad up or down |
+| Descend in an aircraft | Right shoulder |
+| Toggle sound | Back |
 
 ### Climbing through damage
 
