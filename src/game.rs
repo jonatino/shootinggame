@@ -49,13 +49,8 @@ pub struct Prompts {
     pub movement: Prompt,
 }
 impl Prompts {
-    pub fn new(actions: &volta::Actions, touch: bool) -> Self {
-        let device = if touch {
-            Device::Touch
-        } else {
-            actions.device()
-        };
-        let label = |name, caption| actions.prompt_for(name, device).touch_label(caption);
+    pub fn new(device: Device, prompt: impl Fn(&str) -> Prompt) -> Self {
+        let label = |name, caption| prompt(name).touch_label(caption);
         Self {
             gamepad: device == Device::Gamepad,
             jump: label("jump", "JUMP"),
@@ -172,10 +167,6 @@ pub struct Sim {
     pub presented: Vec3,
 }
 pub use volta::math::damping as blend;
-pub fn smooth(t: f32) -> f32 {
-    let t = t.clamp(0., 1.);
-    t * t * (3. - 2. * t)
-}
 pub fn heading(v: Vec3) -> f32 {
     (-v.x).atan2(-v.z)
 }

@@ -71,7 +71,6 @@ struct ProxyClimb {
     sim: Sim,
     hud: Hud,
     settings: AutoSave<Prefs>,
-    locked: bool,
 }
 impl ProxyClimb {
     fn pause(&mut self) {
@@ -79,33 +78,37 @@ impl ProxyClimb {
         if let Some(pad) = &mut self.hud.touch {
             pad.reset();
         }
-        self.locked = false;
         self.hud.paused = true;
         self.sim.input = Controls::default();
         self.sim.player.jump_buffer = 0.;
     }
     fn controls(&mut self, ctx: &mut Context<'_>) -> bool {
-        if !self.hud.paused && ctx.frame_time() > 0. {
-            self.hud.meter.update(ctx.frame_time());
-        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(bench) = &mut self.benchmark {
             self.hud.paused = false;
-            if ctx.frame_time() > 0. {
+            if ctx.first_update() {
                 bench.update(&mut self.sim);
             }
             return true;
         }
         self.hud.mouse = ctx.input.mouse_position();
+        let was_touch = self.hud.touch.is_some();
+        let was_pad = self.sim.prompts.gamepad;
         self.hud.update_device(ctx);
-        self.sim.prompts = game::Prompts::new(&ctx.input.actions, self.hud.touch.is_some());
+        if ctx.input.device_changed() || was_touch != self.hud.touch.is_some() {
+            let device = if self.hud.touch.is_some() {
+                volta::actions::Device::Touch
+            } else {
+                ctx.input.device()
+            };
+            self.sim.prompts =
+                game::Prompts::new(device, |name| ctx.input.prompt_for(name, device));
+        }
         let touch = if !self.hud.paused
             && let Some(pad) = &mut self.hud.touch
         {
-            let (touches, actions) = ctx.input.touch_controls();
             pad.update(
-                touches,
-                actions,
+                ctx.input,
                 touch::Seat::of(&self.sim),
                 !self.sim.combat.charges.is_empty(),
             )
@@ -113,14 +116,15 @@ impl ProxyClimb {
             touch::Frame::default()
         };
         let locked = ctx.input.mouse_captured();
-        let gamepad = ctx.input.actions.device() == volta::actions::Device::Gamepad;
+        let gamepad = ctx.input.device() == volta::actions::Device::Gamepad;
         let use_mouse = !gamepad && self.hud.touch.is_none();
-        let start = ctx.input.actions.pressed("pause");
+        let start = ctx.input.pressed("pause");
         if ctx.input.interrupted()
             || ctx.input.key_pressed(Key::Escape)
             || touch.pause
             || (start && !self.hud.paused)
-            || (self.locked && !locked && ctx.frame_time() > 0.)
+            || ctx.input.mouse_capture_lost()
+            || (was_pad && ctx.input.gamepad_disconnected())
         {
             ctx.input.capture_mouse(false);
             self.pause();
@@ -128,28 +132,26 @@ impl ProxyClimb {
             return false;
         }
         if self.hud.paused {
-            let resume = gamepad && (start || ctx.input.actions.pressed("jump"));
+            let resume = gamepad && (start || ctx.input.pressed("jump"));
             ctx.pause();
             if resume || self.hud.menu(ctx, &mut self.settings) {
                 ctx.resume();
-                self.locked = use_mouse && ctx.input.capture_mouse(true);
+                if use_mouse {
+                    ctx.input.capture_mouse(true);
+                }
                 self.hud.paused = false;
                 self.hud.played = true;
                 self.sim.player.prev = self.sim.player.pos;
             }
             return false;
         }
-        if ctx.frame_time() > 0. {
-            self.locked = locked && use_mouse;
-        }
         if locked && !use_mouse {
             ctx.input.capture_mouse(false);
         } else if !locked && use_mouse && ctx.input.mouse_pressed(volta::MouseButton::Left) {
-            self.locked = ctx.input.capture_mouse(true);
+            ctx.input.capture_mouse(true);
         }
-        let keys = &ctx.input;
-        let a = &keys.actions;
-        if a.pressed("mute") {
+        let input = &*ctx.input;
+        if input.pressed("mute") {
             self.hud.sound = !self.hud.sound
         }
         ctx.audio.mute(!self.hud.sound);
@@ -164,18 +166,18 @@ impl ProxyClimb {
         .iter()
         .enumerate()
         {
-            if keys.key_pressed(*k) {
+            if input.key_pressed(*k) {
                 self.sim.combat.weapon = i
             }
         }
-        let stick = a.axis2("move");
+        let stick = input.axis2("move");
         // A thumb has much less travel than a mouse. A 200 px swipe turns ~90°.
         let [dx, dy] =
-            (keys.mouse_look() + touch.look * 3. + a.axis2("look") * (850. * ctx.delta()))
+            (input.mouse_look() + touch.look * 3. + input.axis2("look") * (850. * ctx.delta()))
                 .to_array();
         let s = &mut self.sim;
-        let step = touch.weapon_step + i32::from(a.pressed("next_weapon"))
-            - i32::from(a.pressed("prev_weapon"));
+        let step = touch.weapon_step + i32::from(input.pressed("next_weapon"))
+            - i32::from(input.pressed("prev_weapon"));
         if step != 0 {
             s.combat.weapon =
                 (s.combat.weapon as i32 + step).rem_euclid(combat::NAMES.len() as i32) as usize;
@@ -188,22 +190,21 @@ impl ProxyClimb {
             + dy * sensitivity * if self.settings.invert_y { -1. } else { 1. })
         .clamp(-0.42, 1.25);
         s.camera.zoom = (s.camera.zoom / touch.pinch.unwrap_or(1.)
-            - (a.axis("zoom") + f32::from(a.held("closer")) - f32::from(a.held("farther")))
-                * ctx.delta()
-            - (keys.scroll() * 0.1).clamp(-0.2, 0.2))
+            - input.axis("zoom") * ctx.delta()
+            - (input.scroll() * 0.1).clamp(-0.2, 0.2))
         .clamp(0.65, 1.7);
         s.input = Controls {
             touch: self.hud.touch.is_some(),
             forward: -stick.y,
             side: stick.x,
-            sprint: a.pressed_or_held("sprint"),
-            fire: a.pressed_or_held("fire"),
-            jump: a.pressed("jump"),
-            interact: a.pressed("interact"),
-            descend: a.pressed_or_held("descend"),
-            detonate: a.pressed("detonate"),
-            space: a.pressed_or_held("jump"),
-            ctrl: a.pressed_or_held("crouch"),
+            sprint: input.pressed_or_held("sprint"),
+            fire: input.pressed_or_held("fire"),
+            jump: input.pressed("jump"),
+            interact: input.pressed("interact"),
+            descend: input.pressed_or_held("descend"),
+            detonate: input.pressed("detonate"),
+            space: input.pressed_or_held("jump"),
+            ctrl: input.pressed_or_held("crouch"),
         };
         true
     }
@@ -220,7 +221,7 @@ impl volta::Renderer<ProxyClimb> for render::Renderer {
         Self::new(draw, &game.sim.level, game.quality())
     }
     fn draw(&mut self, game: &ProxyClimb, draw: &mut volta::Draw) {
-        draw.clear(volta::Color::from_hex(0x8fb8d8));
+        draw.clear(volta::rgb(0x8fb8d8));
         if self.quality != game.quality() {
             match Self::new(draw, &game.sim.level, game.quality()) {
                 Ok(renderer) => *self = renderer,
@@ -254,6 +255,13 @@ impl Stage for ProxyClimb {
     }
     fn draw(&self, rc: &mut volta::Draw) {
         self.hud.draw(rc, &self.sim, &self.settings);
+        if rc.save_failed() {
+            volta::font::Font::shaped(16.)
+                .text("Settings not saved")
+                .centered(volta::glam::vec2(rc.center().x, 22.))
+                .color(volta::rgb(0xffbc80))
+                .draw(rc);
+        }
     }
 }
 fn bind_actions(a: &mut volta::Actions) {
@@ -274,14 +282,18 @@ fn bind_actions(a: &mut volta::Actions) {
         ],
     );
     a.bind("look", [Control::RIGHT_STICK]);
-    a.bind("zoom", [Control::axis(Key::Minus, Key::Equal)]);
+    a.bind(
+        "zoom",
+        [
+            Control::axis(Key::Minus, Key::Equal),
+            Control::button_axis(Pad::Down, Pad::Up),
+        ],
+    );
     a.bind("mute", [Control::Key(Key::M), Control::Button(Pad::Back)]);
     for (action, button) in [
         ("pause", Pad::Start),
         ("next_weapon", Pad::Right),
         ("prev_weapon", Pad::Left),
-        ("closer", Pad::Up),
-        ("farther", Pad::Down),
     ] {
         a.bind(action, [Control::Button(button)]);
     }
@@ -341,7 +353,7 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
     let sim = Sim::new(
         level::Level::load()?,
         now,
-        game::Prompts::new(&setup.actions, false),
+        game::Prompts::new(setup.actions.device(), |name| setup.actions.prompt(name)),
     );
     let hud = Hud::paused();
     Ok(ProxyClimb {
@@ -350,7 +362,6 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
         sim,
         hud,
         settings,
-        locked: false,
     })
 }
 volta::game!(

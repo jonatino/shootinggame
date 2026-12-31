@@ -12,7 +12,12 @@ use crate::*;
 fn prompts(touch: bool) -> Prompts {
     let mut actions = volta::Actions::default();
     bind_actions(&mut actions);
-    Prompts::new(&actions, touch)
+    let device = if touch {
+        volta::actions::Device::Touch
+    } else {
+        actions.device()
+    };
+    Prompts::new(device, |name| actions.prompt_for(name, device))
 }
 fn city(seed: u64) -> Sim {
     Sim::new(Level::load().unwrap(), seed, prompts(false))

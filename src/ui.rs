@@ -1,6 +1,6 @@
 use super::*;
 mod mobile;
-use volta::{Color, Draw, font::Font};
+use volta::{Draw, font::Font, rect, rgb};
 use volta::{Vec2, glam::vec2};
 
 const GOLD: u32 = 0xffd479;
@@ -84,9 +84,7 @@ impl Prefs {
 
 fn set_sensitivity(prefs: &mut AutoSave<Prefs>, position: f32) {
     let value = (position * 45.).round() * 0.05 + 0.25;
-    if prefs.sensitivity != value {
-        prefs.edit().sensitivity = value;
-    }
+    prefs.set(|p| &mut p.sensitivity, value);
 }
 
 enum Setting {
@@ -128,22 +126,20 @@ pub struct Hud {
     pub sound: bool,
     pub mouse: Vec2,
     pub slider: volta::Drag,
-    pub meter: volta::FrameMeter,
     pub touch: Option<touch::Pad>,
 }
 fn fitted_panel(size: Vec2, area: volta::Bounds, max_scale: f32) -> volta::Transform2D {
     let available = area.size().clamp(size * 0.2, size * max_scale);
     volta::Transform2D::fit(
         size,
-        volta::Bounds::from_size(area.center() - available * 0.5, available),
+        volta::Bounds::from_size(Vec2::ZERO, available).with_center(area.center()),
     )
 }
 fn desktop_panel(size: Vec2, expanded: bool) -> volta::Transform2D {
     let height = if expanded { 506. } else { 250. };
-    let margin = vec2(16., 12.);
     fitted_panel(
         vec2(440., height),
-        volta::Bounds::from_size(margin, size - margin * 2.),
+        volta::Bounds::from_size(Vec2::ZERO, size).inset_xy(16., 12.),
         1.,
     )
 }
@@ -160,22 +156,20 @@ impl Canvas<'_, '_> {
         self.font.text(text).size(size).measure().width
     }
     fn hint_size(&self, text: &str, max_width: f32, max_size: f32) -> (f32, f32) {
-        let width = self.width(text, max_size);
-        let scale = (max_width.max(1.) / width).min(1.);
-        (max_size * scale, width * scale)
+        let dims = self
+            .font
+            .text(text)
+            .size(max_size)
+            .fit_width(max_width.max(1.))
+            .measure();
+        (dims.font_size, dims.width)
     }
     fn box_at(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, alpha: f32) {
-        self.rc.rect(
-            volta::Bounds::from_size(vec2(x, y), vec2(w, h)),
-            Color::from_hex(c).with_alpha(alpha),
-        );
+        self.rc.rect(rect(x, y, w, h), rgb(c).with_alpha(alpha));
     }
     fn round(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, a: f32) {
-        self.rc.rounded_rect(
-            volta::bounds::Bounds::from_size(vec2(x, y), vec2(w, h)),
-            5.,
-            Color::from_hex(c).with_alpha(a),
-        );
+        self.rc
+            .rounded_rect(rect(x, y, w, h), 5., rgb(c).with_alpha(a));
     }
     fn label(&mut self, x: f32, y: f32, text: &str, size: f32, color: u32) {
         self.text(x, y, text, size, color, volta::Anchor::TopLeft)
@@ -189,7 +183,7 @@ impl Canvas<'_, '_> {
                 .size(size)
                 .anchor(anchor)
                 .snap()
-                .color(Color::from_hex(color))
+                .color(rgb(color))
                 .draw(self.rc);
         }
     }
@@ -197,8 +191,7 @@ impl Canvas<'_, '_> {
         self.text(x, y, text, size, color, volta::Anchor::TopCenter)
     }
     fn line(&mut self, a: (f32, f32), b: (f32, f32), width: f32, color: u32) {
-        self.rc
-            .line(a.into(), b.into(), width, Color::from_hex(color))
+        self.rc.line(a.into(), b.into(), width, rgb(color))
     }
 }
 impl Hud {
@@ -230,8 +223,7 @@ impl Hud {
         }
 
         let screen_x = |v| panel.project(vec2(v, 0.)).x;
-        let area =
-            panel.project_bounds(volta::Bounds::from_size(vec2(265., 232.), vec2(152., 36.)));
+        let area = panel.project_bounds(rect(265., 232., 152., 36.));
         if let Some(position) = self
             .slider
             .slider(ctx.input, area, screen_x(282.)..=screen_x(410.))
@@ -340,7 +332,7 @@ impl Hud {
         c.round(width - 32. - l, height - 132., l + 20., 28., DARK, 0.91);
         c.label(width - 22. - l, height - 127., &count, 12., GOLD);
         c.round(width - 216., height - 97., 204., 85., DARK, 0.95);
-        let rate = self.meter.sample().map_or(0., |s| s.fps);
+        let rate = c.rc.fps();
         let color = if self.paused {
             0xa7b0b8
         } else if rate >= 54. {
@@ -375,7 +367,7 @@ impl Hud {
             }
         }
         let mut prev = None;
-        let samples = self.meter.recent(120);
+        let samples = c.rc.frame_stats().recent(120);
         let count = samples.len();
         for (i, ms) in samples.enumerate() {
             let p = (

@@ -81,14 +81,14 @@ impl Vault {
         let progress = if t < lift {
             self.approach * (1. - (1. - t / lift).powi(2))
         } else {
-            self.approach + (1. - self.approach) * smooth((t - lift) / (1. - lift))
+            self.approach + (1. - self.approach) * volta::math::smoothstep((t - lift) / (1. - lift))
         };
         let end = self.landing.point;
         let mut p = self.from.lerp(end, progress);
         p.y = if t < lift {
             self.from.y + (self.peak - self.from.y) * (1. - (1. - t / lift).powi(2))
         } else {
-            self.peak + (end.y - self.peak) * smooth((t - lower) / (1. - lower))
+            self.peak + (end.y - self.peak) * volta::math::smoothstep((t - lower) / (1. - lower))
         };
         p
     }

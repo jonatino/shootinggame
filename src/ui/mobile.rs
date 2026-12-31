@@ -13,7 +13,7 @@ fn mobile_panel(area: Bounds, expanded: bool) -> volta::Transform2D {
 
 impl Hud {
     pub fn update_device(&mut self, ctx: &Context<'_>) {
-        if ctx.input.actions.device() == Device::Touch || ctx.input.has_real_touch() {
+        if ctx.input.device() == Device::Touch || ctx.input.has_real_touch() {
             let area = ctx.safe_bounds();
             if self
                 .touch
@@ -165,15 +165,13 @@ impl Hud {
 
 impl Canvas<'_, '_> {
     fn disc(&mut self, p: Vec2, radius: f32, color: u32, alpha: f32) {
-        self.rc
-            .circle(p, radius, Color::from_hex(color).with_alpha(alpha));
+        self.rc.circle(p, radius, rgb(color).with_alpha(alpha));
     }
 
     fn chevron(&mut self, p: Vec2, dir: Vec2, r: f32, color: u32) {
         for side in [-r, r] {
             let start = p - dir * r * 0.35 + dir.perp() * side;
-            self.rc
-                .line(start, p + dir * r * 0.5, 2.4, Color::from_hex(color));
+            self.rc.line(start, p + dir * r * 0.5, 2.4, rgb(color));
         }
     }
 
@@ -298,7 +296,7 @@ impl Pad {
                         c.disc(target, 3., fg, 1.);
                         for dir in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
                             let a = target + dir * 6.;
-                            c.rc.line(a, a + dir * 6., 2.5, Color::from_hex(fg));
+                            c.rc.line(a, a + dir * 6., 2.5, rgb(fg));
                         }
                         6.
                     }
