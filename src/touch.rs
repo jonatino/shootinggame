@@ -1,10 +1,7 @@
 //! Screen-space controls. A finger owns the action it started on until it lifts,
 //! even when the player drags across the rest of the HUD.
 use crate::game::{Mode, Sim};
-use volta::{
-    Bounds, InputSystem, Pinch, TouchStick, TouchTracker, Vec2, input_system::TouchPhase, rect,
-    vec2,
-};
+use volta::{Bounds, InputSystem, Pinch, TouchPhase, TouchStick, TouchTracker, Vec2, rect, vec2};
 
 pub const SPRINT_THRESHOLD: f32 = 0.9;
 
@@ -188,7 +185,6 @@ impl Pad {
         let mut taps = [false; BUTTONS.len()];
         let mut frame = Frame::default();
         let mut pan = Vec2::ZERO;
-        let pinching = self.pinch.active();
         for t in local.touches().filter(|t| t.is_real_touch()) {
             let p = t.position;
             if t.phase == TouchPhase::Started {
@@ -231,13 +227,11 @@ impl Pad {
         }
         // Pinching only involves fingers on open ground, never the stick or FIRE.
         let fingers = &self.fingers;
-        frame.pinch = self
-            .pinch
-            .update(input.touches().iter(), |t| {
-                fingers.get(&t.id).is_some_and(|f| f.action == Look)
-            })
-            .map(|(ratio, _)| ratio);
-        if !pinching && !self.pinch.active() {
+        let pinch = local.pinch(&mut self.pinch, |t| {
+            fingers.get(&t.id).is_some_and(|f| f.action == Look)
+        });
+        frame.pinch = pinch.zoom.map(|(ratio, _)| ratio);
+        if !pinch.blocks_pan {
             frame.look += pan;
         }
         let stick = self.stick().1;
@@ -256,7 +250,7 @@ impl Pad {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use volta::input_system::{Touch, TouchPhase::*, TouchSource};
+    use volta::{Touch, TouchPhase::*, TouchSource};
 
     fn pad() -> Pad {
         Pad::new(Bounds::from_size(Vec2::ZERO, vec2(720., 360.)))

@@ -224,12 +224,12 @@ impl Stage for ProxyClimb {
     }
 }
 fn bind_actions(a: &mut volta::Actions) {
-    use volta::{Control, input_system::GamepadButton as Pad};
+    use volta::{Control, GamepadButton};
     for (name, key, button) in [
-        ("jump", Key::Space, Pad::South),
-        ("interact", Key::E, Pad::West),
-        ("detonate", Key::F, Pad::North),
-        ("descend", Key::C, Pad::East),
+        ("jump", Key::Space, GamepadButton::South),
+        ("interact", Key::E, GamepadButton::West),
+        ("detonate", Key::F, GamepadButton::North),
+        ("descend", Key::C, GamepadButton::East),
     ] {
         a.bind(name, [Control::Key(key), Control::Button(button)]);
     }
@@ -245,14 +245,17 @@ fn bind_actions(a: &mut volta::Actions) {
         "zoom",
         [
             Control::axis(Key::Minus, Key::Equal),
-            Control::button_axis(Pad::Down, Pad::Up),
+            Control::button_axis(GamepadButton::Down, GamepadButton::Up),
         ],
     );
-    a.bind("mute", [Control::Key(Key::M), Control::Button(Pad::Back)]);
+    a.bind(
+        "mute",
+        [Control::Key(Key::M), Control::Button(GamepadButton::Back)],
+    );
     for (action, button) in [
-        ("pause", Pad::Start),
-        ("next_weapon", Pad::Right),
-        ("prev_weapon", Pad::Left),
+        ("pause", GamepadButton::Start),
+        ("next_weapon", GamepadButton::Right),
+        ("prev_weapon", GamepadButton::Left),
     ] {
         a.bind(action, [Control::Button(button)]);
     }
@@ -262,7 +265,7 @@ fn bind_actions(a: &mut volta::Actions) {
         [
             Control::Key(Key::LeftShift),
             Control::Key(Key::RightShift),
-            Control::Button(Pad::LeftStick),
+            Control::Button(GamepadButton::LeftStick),
         ],
     );
     a.bind(
@@ -270,7 +273,7 @@ fn bind_actions(a: &mut volta::Actions) {
         [
             Control::Key(Key::LeftControl),
             Control::Key(Key::RightControl),
-            Control::Button(Pad::RightShoulder),
+            Control::Button(GamepadButton::RightShoulder),
         ],
     );
 }
