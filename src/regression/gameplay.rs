@@ -4,6 +4,7 @@ use super::*;
 fn touch_stick_walks_proportionally_then_sprints_up_a_wall() {
     let mut s = empty(801);
     s.input.touch = true;
+    s.prompts = prompts(true);
     s.input.forward = 0.5;
     advance(&mut s, 60);
     assert!((s.player.vel.z + WALK * 0.5).abs() < 0.001);

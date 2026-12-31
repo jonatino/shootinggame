@@ -3,6 +3,7 @@ use crate::combat::Combat;
 use crate::vehicle::Vehicle;
 use crate::*;
 use level::*;
+use volta::{Prompt, actions::Device};
 use voxel::*;
 pub const STEP: f32 = 1. / 120.;
 pub const SPAWN: Vec3 = vec3(8., 0., 16.);
@@ -34,9 +35,36 @@ impl Controls {
             ..Self::default()
         };
     }
+}
 
-    pub fn prompt(self, desktop: &'static str, touch: &'static str) -> &'static str {
-        if self.touch { touch } else { desktop }
+pub struct Prompts {
+    pub jump: Prompt,
+    pub interact: Prompt,
+    pub descend: Prompt,
+    pub detonate: Prompt,
+    pub crouch: Prompt,
+    pub sprint: Prompt,
+    pub fire: Prompt,
+    pub movement: Prompt,
+}
+impl Prompts {
+    pub fn new(actions: &volta::Actions, touch: bool) -> Self {
+        let device = if touch {
+            Device::Touch
+        } else {
+            actions.device()
+        };
+        let label = |name, caption| actions.prompt_for(name, device).touch_label(caption);
+        Self {
+            jump: label("jump", "JUMP"),
+            interact: label("interact", "USE"),
+            descend: label("descend", "DOWN"),
+            detonate: label("detonate", "BLAST"),
+            crouch: label("crouch", "DOWN"),
+            sprint: label("sprint", "SPRINT"),
+            fire: label("fire", "FIRE"),
+            movement: label("move", "STICK"),
+        }
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -133,6 +161,7 @@ pub struct Sim {
     pub combat: Combat,
     pub ticks: u64,
     pub time: f32,
+    pub prompts: Prompts,
     pub hint: String,
     pub hint_time: f32,
     pub target: Option<Vec3>,
@@ -154,7 +183,7 @@ pub fn flat(v: Vec3) -> Vec3 {
 }
 
 impl Sim {
-    pub fn new(mut level: Level, seed: u64) -> Self {
+    pub fn new(mut level: Level, seed: u64, prompts: Prompts) -> Self {
         let mut world = World::new(&mut level, seed);
         let vehicles = level.fleet.iter().map(Vehicle::new).collect();
         let mut combat = Combat::new(&level);
@@ -187,6 +216,7 @@ impl Sim {
             combat,
             ticks: 0,
             time: 0.,
+            prompts,
             hint: String::new(),
             hint_time: 0.,
             target: None,
@@ -462,10 +492,16 @@ impl Sim {
                     };
                     return format!("{} · {help}", spec.name);
                 }
+                let movement = self.prompts.movement.label();
+                let jump = self.prompts.jump.label();
+                let exit = self.prompts.interact.label();
                 let controls = if spec.flight {
-                    "W/S forward/back · A/D yaw · SPACE rise · CTRL descend · E exit after landing"
+                    format!(
+                        "{movement} fly / yaw · {jump} rise · {} descend · {exit} exit after landing",
+                        self.prompts.crouch.label()
+                    )
                 } else {
-                    "W/S drive · A/D steer · SPACE brake · E exit"
+                    format!("{movement} drive / steer · {jump} brake · {exit} exit")
                 };
                 format!(
                     "{} · {:.0} km/h · {controls}",
@@ -475,7 +511,7 @@ impl Sim {
             }
             Mode::Climb(climb) => self.climb_prompt(climb),
             Mode::Free => {
-                let use_key = self.input.prompt("E", "USE");
+                let use_key = self.prompts.interact.label();
                 if let Some(i) = self.nearby_vehicle() {
                     let spec = &self.level.fleet[i];
                     return format!(

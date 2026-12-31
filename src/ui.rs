@@ -8,21 +8,21 @@ const PALE: u32 = 0xe8e4da;
 const WHITE: u32 = 0xffffff;
 const DARK: u32 = 0x0a0c0e;
 const HELP: &[&str] = &[
-    "*WASD* move  *SHIFT* sprint  *SHIFT+W* climb walls",
-    "and rubble  *C* climb down / grab ledge  *S* drop",
-    "*A/D* traverse  *SPACE* jump / vault / climb up",
-    "*mouse* look (click to lock, *RMB* drag if",
-    "unlocked)  *LMB* shoot (∞ ammo)  *1/2/3/4/5*",
-    "pistol/rifle/shotgun/machine RPG/A-10 20mm  *M*",
-    "audio",
-    "*6* demolition charges (LMB plant)  *F* detonate in",
-    "sequence",
-    "*E* pick up / enter / exit vehicle  *wheel* camera",
-    "distance  *ESC* pause / settings",
-    "Driving  *W / S* accelerate / reverse  *A / D*",
-    "steer  *SPACE* brake",
-    "Aircraft  *SPACE / CTRL* rise / descend  *W/S*",
-    "forward / back  *A/D* yaw",
+    "*move* move   *sprint* sprint",
+    "Sprint forward to climb walls and rubble",
+    "*descend* climb down / grab ledge   Back to drop",
+    "Move sideways to traverse",
+    "*jump* jump / vault / climb up",
+    "*mouse* look   Click to lock, *RMB* drag",
+    "*fire* shoot (∞ ammo)    *1/2/3/4/5* weapons",
+    "Pistol / rifle / shotgun / RPG / A-10 20mm",
+    "*6* demolition charges    *fire* plant",
+    "*detonate* detonate in sequence",
+    "*interact* pick up / enter / exit vehicle",
+    "*wheel* camera   *M* audio   *ESC* settings",
+    "Driving  *move* drive / steer   *jump* brake",
+    "Aircraft  *jump* rise   *crouch* descend",
+    "*move* fly / yaw",
     "Military motor pool beyond the brick house",
     "south of spawn",
     "goal: blow everything up",
@@ -43,7 +43,7 @@ impl Default for Prefs {
             invert_y: false,
             camera_motion: 1.,
             auto_jump: true,
-            quality: if volta::Platform.has_touch_screen() {
+            quality: if volta::Platform.prefers_touch() {
                 "balanced"
             } else {
                 "high"
@@ -84,7 +84,7 @@ impl Prefs {
 
 fn set_sensitivity(prefs: &mut AutoSave<Prefs>, position: f32) {
     let value = (position * 45.).round() * 0.05 + 0.25;
-    if prefs.get().sensitivity != value {
+    if prefs.sensitivity != value {
         prefs.edit().sensitivity = value;
     }
 }
@@ -164,8 +164,7 @@ impl Canvas<'_, '_> {
     fn box_at(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, alpha: f32) {
         let s = self.scale;
         self.rc.rect(
-            self.o + vec2(x, y) * s,
-            (w * s, h * s).into(),
+            volta::Bounds::from_size(self.o + vec2(x, y) * s, (w * s, h * s).into()),
             Color::from_hex(c).with_alpha(alpha),
         );
     }
@@ -260,6 +259,22 @@ impl Hud {
             for (i, line) in HELP.iter().enumerate() {
                 let mut x = 25.;
                 for (j, part) in line.split('*').enumerate() {
+                    let part = if j % 2 == 1 {
+                        let p = &sim.prompts;
+                        match part {
+                            "move" => p.movement.label(),
+                            "sprint" => p.sprint.label(),
+                            "jump" => p.jump.label(),
+                            "descend" => p.descend.label(),
+                            "interact" => p.interact.label(),
+                            "detonate" => p.detonate.label(),
+                            "fire" => p.fire.label(),
+                            "crouch" => p.crouch.label(),
+                            _ => part,
+                        }
+                    } else {
+                        part
+                    };
                     c.label(
                         x,
                         24. + i as f32 * 19.8,
@@ -275,7 +290,11 @@ impl Hud {
         let height = h / c.scale;
         let weapon = sim.combat.weapon;
         let ammo = if weapon == 5 {
-            format!("{} PLANTED · F", sim.combat.charges.len())
+            format!(
+                "{} PLANTED · {}",
+                sim.combat.charges.len(),
+                sim.prompts.detonate.label()
+            )
         } else {
             "∞ / ∞".into()
         };

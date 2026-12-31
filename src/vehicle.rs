@@ -212,10 +212,10 @@ impl Sim {
                 self.player.vel = Vec3::ZERO;
                 self.player.grounded = true;
                 self.input.clear();
-                self.message(
-                    self.input
-                        .prompt("On foot — E to drive", "On foot · Tap USE to drive"),
-                );
+                self.message(format!(
+                    "On foot — {} to drive",
+                    self.prompts.interact.label()
+                ));
                 return true;
             }
             self.message("Exit blocked — move to an open space");

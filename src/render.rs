@@ -176,9 +176,8 @@ impl Renderer {
             draw.shader_named("src/composite.wgsl", include_str!("composite.wgsl"), &[]);
         let mut output = RenderTarget::default();
         let scale = render_scale(draw, quality);
-        output.resize(draw, scale);
-        let (w, h) = output.size();
-        let gpu = output.gpu(draw).expect("Volta mesh device");
+        let gpu = output.prepare(draw, scale).expect("Volta mesh device");
+        let (w, h) = gpu.size;
         let device = gpu.device;
         let pass = mesh::MeshPass::new(
             device,
@@ -303,13 +302,14 @@ impl Renderer {
     }
     pub fn draw(&mut self, draw: &mut volta::Draw, sim: &Sim) {
         let scale = render_scale(draw, self.quality);
-        let resized = self.output.resize(draw, scale);
-        let (w, h) = self.output.size();
-        if resized {
+        let Some(gpu) = self.output.prepare(draw, scale) else {
+            return;
+        };
+        let (w, h) = gpu.size;
+        if gpu.resized {
             self.depth = mesh::attachment(&self.pass.device, w, h, w::TextureFormat::Depth24Plus);
         }
         self.sync(sim);
-        let gpu = self.output.gpu(draw).unwrap();
         for (v, spec) in sim.vehicles.iter().zip(&sim.level.fleet) {
             let Some(track) = &spec.track else { continue };
             let Some(node) = spec.model.iter().find(|n| n.joint == "track") else {

@@ -494,10 +494,10 @@ impl Sim {
         let origin = self.player.pos + Vec3::Y * 1.45;
         if w == 5 {
             if self.combat.charges.len() >= 32 {
-                self.message(
-                    self.input
-                        .prompt("CHARGE LIMIT · F TO DETONATE", "CHARGE LIMIT · Tap BLAST"),
-                );
+                self.message(format!(
+                    "CHARGE LIMIT · {} TO DETONATE",
+                    self.prompts.detonate.label()
+                ));
                 return;
             }
             let d = (aim - origin).normalize_or_zero();

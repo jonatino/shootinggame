@@ -92,7 +92,7 @@ impl ProxyClimb {
         if self.benchmark.is_some() {
             return 0;
         }
-        self.settings.get().quality()
+        self.settings.quality()
     }
 }
 impl volta::Renderer<ProxyClimb> for render::Renderer {
@@ -130,16 +130,17 @@ impl Stage for ProxyClimb {
         ctx.time.paused = true;
         self.hud.mouse = ctx.input.mouse_position();
         self.hud.update_device(ctx);
+        self.sim.prompts = game::Prompts::new(&ctx.input.actions, self.hud.touch.is_some());
         let touch = if !self.hud.paused
             && let Some(pad) = &mut self.hud.touch
         {
-            let frame = pad.sample(
-                ctx.input.touches(),
+            let (touches, actions) = ctx.input.touch_controls();
+            pad.update(
+                touches,
+                actions,
                 touch::Seat::of(&self.sim),
                 !self.sim.combat.charges.is_empty(),
-            );
-            pad.apply(&frame, &mut ctx.input.actions);
-            frame
+            )
         } else {
             touch::Frame::default()
         };
@@ -195,9 +196,7 @@ impl Stage for ProxyClimb {
                 self.sim.combat.weapon = i
             }
         }
-        let fired = keys.actions.pressed_or_held("fire");
         let stick = keys.actions.axis2("move");
-        let tap = keys.actions.pressed("fire");
         // A thumb has much less travel than a mouse. A 200 px swipe turns ~90°.
         let [dx, dy] = (keys.mouse_look() + touch.look * 3.).to_array();
         let s = &mut self.sim;
@@ -205,17 +204,12 @@ impl Stage for ProxyClimb {
             s.combat.weapon = (s.combat.weapon as i32 + touch.weapon_step)
                 .rem_euclid(combat::NAMES.len() as i32) as usize;
         }
-        s.motion = self.settings.get().camera_motion;
-        s.auto_jump = self.settings.get().auto_jump;
-        let sensitivity = self.settings.get().sensitivity * 0.0026;
+        s.motion = self.settings.camera_motion;
+        s.auto_jump = self.settings.auto_jump;
+        let sensitivity = self.settings.sensitivity * 0.0026;
         s.camera.yaw -= dx * sensitivity;
         s.camera.pitch = (s.camera.pitch
-            + dy * sensitivity
-                * if self.settings.get().invert_y {
-                    -1.
-                } else {
-                    1.
-                })
+            + dy * sensitivity * if self.settings.invert_y { -1. } else { 1. })
         .clamp(-0.42, 1.25);
         s.camera.zoom = (s.camera.zoom / touch.pinch.unwrap_or(1.)
             - (keys.scroll() * 0.1).clamp(-0.2, 0.2))
@@ -225,17 +219,13 @@ impl Stage for ProxyClimb {
             forward: -stick.y,
             side: stick.x,
             sprint: keys.actions.pressed_or_held("sprint"),
-            fire: fired,
             ..Controls::default()
         };
-        // A press and release can both fit between 120 Hz ticks.
-        if tap {
-            s.trigger_press();
-        }
     }
     fn fixed_update(&mut self, ctx: &mut volta::FixedContext<'_>) {
         let s = &mut self.sim;
         let a = ctx.actions;
+        s.input.fire = a.pressed_or_held("fire");
         s.input.jump = a.pressed("jump");
         s.input.interact = a.pressed("interact");
         s.input.descend = a.pressed_or_held("descend");
@@ -261,11 +251,10 @@ impl Stage for ProxyClimb {
         }
     }
     fn draw(&self, rc: &mut volta::Draw) {
-        self.hud.draw(rc, &self.sim, self.settings.get());
+        self.hud.draw(rc, &self.sim, &self.settings);
     }
 }
-fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
-    let a = &mut setup.actions;
+fn bind_actions(a: &mut volta::Actions) {
     use volta::{Control, input_system::GamepadButton as Pad};
     for (name, key, button) in [
         ("jump", Key::Space, Pad::South),
@@ -285,15 +274,23 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
     a.bind("move", [Control::WASD, Control::LEFT_STICK]);
     a.bind(
         "sprint",
-        [Control::Key(Key::LeftShift), Control::Key(Key::RightShift)],
+        [
+            Control::Key(Key::LeftShift),
+            Control::Key(Key::RightShift),
+            Control::Button(Pad::LeftStick),
+        ],
     );
     a.bind(
         "crouch",
         [
             Control::Key(Key::LeftControl),
             Control::Key(Key::RightControl),
+            Control::Button(Pad::RightShoulder),
         ],
     );
+}
+fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
+    bind_actions(&mut setup.actions);
     let now = setup.now_ms;
     let mut sounds = std::collections::HashMap::new();
     for &(name, bytes) in CLIPS {
@@ -321,7 +318,7 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
         eprintln!("Cannot import old settings: {error}");
     }
     let mut settings = setup.saves.open("settings", Prefs::default).debounce(0.2);
-    let mut prefs = settings.get().clone();
+    let mut prefs = settings.clone();
     prefs.normalize();
     settings.set_if_changed(&prefs);
     #[cfg(not(target_arch = "wasm32"))]
@@ -329,7 +326,11 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
         std::env::args().any(|arg| matches!(arg.as_str(), "--benchmark" | "--benchmark-60"));
     #[cfg(not(target_arch = "wasm32"))]
     let now = if benchmark { 41 } else { now };
-    let sim = Sim::new(level::Level::load()?, now);
+    let sim = Sim::new(
+        level::Level::load()?,
+        now,
+        game::Prompts::new(&setup.actions, false),
+    );
     let hud = Hud::paused();
     Ok(ProxyClimb {
         #[cfg(not(target_arch = "wasm32"))]
