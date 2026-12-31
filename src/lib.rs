@@ -107,7 +107,6 @@ impl ProxyClimb {
         if input.pressed("mute") {
             self.hud.sound = !self.hud.sound
         }
-        ctx.audio.mute(!self.hud.sound);
         for (i, k) in [
             Key::Key1,
             Key::Key2,
@@ -188,22 +187,20 @@ impl Stage for ProxyClimb {
     fn saves(&mut self, pass: &mut SavePass) {
         pass.track(&mut self.settings)
     }
-    fn active(&mut self, active: bool) {
-        if !active {
-            self.pause()
-        }
+    fn suspended(&mut self) {
+        self.pause();
     }
     fn update(&mut self, ctx: &mut Context<'_>) {
-        if !self.controls(ctx) || ctx.delta() <= 0. {
+        let playing = self.controls(ctx);
+        ctx.audio.mute(!self.hud.sound);
+        if !playing || ctx.delta() <= 0. {
             return;
         }
         let s = &mut self.sim;
         s.tick();
         s.present(ctx.delta(), 1.);
         for (sound, level) in s.world.sounds.drain(..) {
-            if self.hud.sound {
-                ctx.audio.play(sound).volume(level);
-            }
+            ctx.audio.play(sound).volume(level);
         }
     }
     fn draw(&self, rc: &mut volta::Draw) {
@@ -297,13 +294,11 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
         "DejaVu Sans Mono",
         include_bytes!("../assets/DejaVuSansMono.ttf"),
     );
-    let mut settings = setup
+    let settings = setup
         .saves
         .open_from("settings", Prefs::default, "proxy-climb.settings.v1")
+        .normalize(Prefs::normalize)
         .debounce(0.2);
-    let mut prefs = settings.clone();
-    prefs.normalize();
-    settings.set_if_changed(&prefs);
     #[cfg(not(target_arch = "wasm32"))]
     let benchmark =
         std::env::args().any(|arg| matches!(arg.as_str(), "--benchmark" | "--benchmark-60"));

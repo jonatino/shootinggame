@@ -35,19 +35,13 @@ impl Hud {
         area: Bounds,
     ) -> bool {
         let panel = mobile_panel(area, self.expanded);
+        let input = ctx.input.in_panel(panel);
         if self.expanded {
-            let screen = |x, y| panel.project(vec2(x, y));
-            let track = panel.project_bounds(rect(166., 54., 176., 44.));
-            if let Some(value) =
-                self.slider
-                    .slider(ctx.input, track, screen(181., 0.).x..=screen(322., 0.).x)
-            {
+            let track = rect(166., 54., 176., 44.);
+            if let Some(value) = input.slider(&mut self.slider, track, 181.0..=322.0) {
                 set_sensitivity(prefs, value);
                 return false;
             }
-        }
-        let input = ctx.input.in_panel(panel);
-        if self.expanded {
             if input.clicked(rect(238., 5., 102., 49.)) {
                 self.expanded = false;
             } else {

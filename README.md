@@ -12,7 +12,7 @@ python3 -m http.server 8080 --bind 127.0.0.1
 
 Open [localhost:8080](http://127.0.0.1:8080/). The checked-in browser build runs without a Rust toolchain or access to the engine repository.
 
-To build from source, use Rust 2024, CMake, a C/C++ toolchain and Git access to [Volta Engine](https://github.com/VoltaSoftware/volta-engine). The Cargo manifest and lockfile pin Volta and its wgpu patches. See the engine's [native prerequisites](https://github.com/VoltaSoftware/volta-engine/blob/a17b4ec47702b329f5f26e6b50c6a29630091d03/docs/platforms.md) for platform packages. With a sibling engine checkout and Bun you can also run `../volta-engine/volta run`.
+To build from source, use Rust 2024, CMake, a C/C++ toolchain and Git access to [Volta Engine](https://github.com/VoltaSoftware/volta-engine). The Cargo manifest and lockfile pin Volta and its wgpu patches. See the engine's [native prerequisites](https://github.com/VoltaSoftware/volta-engine/blob/29ff099d074722033b83fb898f81cb548f062f91/docs/platforms.md) for platform packages. With a sibling engine checkout and Bun you can also run `../volta-engine/volta run`.
 
 ## Controls
 

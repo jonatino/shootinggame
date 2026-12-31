@@ -217,12 +217,8 @@ impl Hud {
             return false;
         }
 
-        let screen_x = |v| panel.project(vec2(v, 0.)).x;
-        let area = panel.project_bounds(rect(265., 232., 152., 36.));
-        if let Some(position) = self
-            .slider
-            .slider(ctx.input, area, screen_x(282.)..=screen_x(410.))
-        {
+        let track = rect(265., 232., 152., 36.);
+        if let Some(position) = input.slider(&mut self.slider, track, 282.0..=410.0) {
             set_sensitivity(prefs, position);
             return false;
         }
@@ -416,7 +412,7 @@ impl Hud {
             // Use the rendered camera, including its shoulder offset and boom
             // collision. The chevron marks the grip or the actual landing.
             let cam = &sim.camera;
-            let (position, eye) = sim.render_positions(c.rc.alpha());
+            let (position, eye) = sim.render_positions(c.rc.interpolation());
             let to = point - eye;
             let depth = to.dot(cam.dir);
             if depth > 0.1 {

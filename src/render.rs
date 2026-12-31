@@ -65,7 +65,7 @@ struct Surface {
 pub struct Renderer {
     output: RenderTarget,
     composite: volta::Shader,
-    depth: w::TextureView,
+    depth: mesh::Depth,
 
     pub(super) quality: u8,
     pass: mesh::MeshPass,
@@ -179,7 +179,6 @@ impl Renderer {
         let gpu = output
             .prepare(draw, scale)
             .ok_or("Volta mesh device unavailable")?;
-        let (w, h) = gpu.size;
         let device = gpu.device;
         let pass = mesh::MeshPass::new(
             device,
@@ -194,7 +193,6 @@ impl Renderer {
             1,
             w::TextureFormat::Rgba8Unorm,
         ));
-        let depth = mesh::attachment(device, w, h, w::TextureFormat::Depth24Plus);
         let mut shapes: Vec<_> = level
             .geometry
             .iter()
@@ -249,7 +247,7 @@ impl Renderer {
         Ok(Self {
             output,
             composite,
-            depth,
+            depth: mesh::Depth::default(),
 
             quality,
             pass,
@@ -303,15 +301,12 @@ impl Renderer {
         }
     }
     pub fn draw(&mut self, draw: &mut volta::Draw, sim: &Sim) {
-        let alpha = draw.alpha();
+        let alpha = draw.interpolation();
         let scale = render_scale(draw, self.quality);
         let Some(gpu) = self.output.prepare(draw, scale) else {
             return;
         };
         let (w, h) = gpu.size;
-        if gpu.resized {
-            self.depth = mesh::attachment(&self.pass.device, w, h, w::TextureFormat::Depth24Plus);
-        }
         self.sync(sim);
         for (v, spec) in sim.vehicles.iter().zip(&sim.level.fleet) {
             let Some(track) = &spec.track else { continue };
@@ -651,12 +646,13 @@ impl Renderer {
                 }
             })
         });
+        let (depth, _) = self.depth.prepare(&gpu, 1, false);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         self.pass.render(
             gpu.queue,
             &mut encoder,
             gpu.surface.view(),
-            &self.depth,
+            depth,
             &frame,
             draws.iter().copied(),
         );
