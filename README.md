@@ -16,6 +16,23 @@ To build from source, use Rust 2024, CMake, a C/C++ toolchain and Git access to 
 
 ## Controls
 
+### Touchscreens
+
+Tap **Play** in portrait or landscape. The controls stay clear of the screen cutout and home indicator.
+
+| Action | Touch input |
+| --- | --- |
+| Move, sprint and climb | Drag on the lower left. Push the stick farther to sprint and run up walls. |
+| Aim, shoot and zoom | Swipe on open space. Hold **Fire** and drag to keep aiming while shooting. Pinch on open space to zoom. |
+| Jump, grab, vault and pull up | Tap **Jump**. Release the stick to hang, move sideways to traverse, or pull back to drop. |
+| Hang from a ledge or descend | Face out and tap **Down** at the edge. Hold **Down** to climb down. |
+| Switch weapons and use charges | Tap the arrows around the weapon name. Select **Charges**, tap **Plant** near a surface, then tap **Blast**. |
+| Pick up items or enter a vehicle | Tap **Use**. Steer with the stick and tap **Exit** when stopped. |
+| Brake or change altitude | Hold **Brake** in a car. In an aircraft, hold **Rise** to climb or **Down** to descend. |
+| Pause, toggle sound and adjust settings | Tap the pause button at the top right. |
+
+### Keyboard and mouse
+
 Click Play or press Enter. Hold the right mouse button to look around when pointer lock is unavailable.
 
 | Action | Input |
@@ -53,7 +70,8 @@ The Volta CLI builds into `web/pkg` and serves `web/index.html`. Run `tools/pack
 
 ## Code and assets
 
-- `src/lib.rs` connects the simulation to Volta input, rendering, audio and storage. Browser preferences reuse the original `proxy-climb.settings.v1` key.
+- `src/lib.rs` connects the simulation to Volta input, rendering, audio and storage. Browser preferences use `proxy-climb.settings` and import the original `proxy-climb.settings.v1` key on first use.
+- `src/touch.rs` tracks each finger and defines the control positions shared with `src/ui/mobile.rs`. Touchscreens start on Balanced graphics unless you already saved a preference.
 - `src/game.rs`, `combat.rs` and `vehicle.rs` advance gameplay at 120 Hz. `voxel.rs`, `integrity.rs` and `physics.rs` handle edits, load transfer, collisions and fracture at 60 Hz. `effects.rs` controls particle emission and fire spread.
 - `src/meshing.rs`, `render.rs` and `city.wgsl` turn dirty voxel chunks and instanced models into Volta mesh draws. `composite.wgsl` converts the blended scene to linear color for Volta. `animation.rs` solves both arms from the same weapon pose used to locate the muzzle. `ui.rs` draws the HUD and menus.
 - `build.rs` compiles [the city sources](assets/city/) into a compressed level that Cargo embeds in both builds. The native build and all gameplay checks run without Node.js.
@@ -74,10 +92,11 @@ The Rust animation code blends clips from the original character rig and adjusts
 ```sh
 cargo test --locked --lib regression::parity
 cargo test --locked --lib regression::movement_and_fire
+cargo test --locked --lib touch::tests::
 cargo test --locked --lib regression::traversal
 cargo test --locked --lib regression::tower_footing
 cargo run --locked -- --smoke
 npm run test:volta
 ```
 
-The last command uses the [guarded browser harness](tests/README.md) and requires the Node dependencies and a supported browser. It checks the packaged WASM, saved settings, simulated pointer lock, pausing and fallback look. Keep browser checks serial. The CPU probes require no display or input device.
+The last command uses the [guarded browser harness](tests/README.md) and requires the Node dependencies and a supported browser. It checks the packaged WASM, saved settings, simulated pointer lock, pausing, fallback look and touch input. Keep browser checks serial. The CPU probes require no display or input device.

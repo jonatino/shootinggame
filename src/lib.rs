@@ -13,6 +13,7 @@ mod physics;
 mod random;
 mod render;
 mod rigid;
+mod touch;
 mod ui;
 mod vehicle;
 mod voxel;
@@ -77,6 +78,9 @@ struct ProxyClimb {
 impl ProxyClimb {
     fn pause(&mut self) {
         self.hud.slider.cancel();
+        if let Some(pad) = &mut self.hud.touch {
+            pad.reset();
+        }
         self.locked = false;
         self.hud.paused = true;
         self.sim.input = Controls::default();
@@ -105,7 +109,24 @@ impl Stage for ProxyClimb {
         }
         ctx.time.paused = true;
         self.hud.mouse = ctx.input.mouse_position();
-        if ctx.input.interrupted() || ctx.input.key_pressed(Key::Escape) {
+        self.hud.update_device(ctx);
+        let touch = if !self.hud.paused
+            && let Some(pad) = &mut self.hud.touch
+        {
+            pad.sample(
+                ctx.input.touches(),
+                touch::Seat::of(&self.sim),
+                !self.sim.combat.charges.is_empty(),
+            )
+        } else {
+            touch::Frame::default()
+        };
+        let locked = ctx.input.mouse_captured();
+        if ctx.input.interrupted()
+            || ctx.input.key_pressed(Key::Escape)
+            || touch.pause
+            || (self.locked && !locked)
+        {
             ctx.input.capture_mouse(false);
             self.pause();
             ctx.time.reset();
@@ -115,24 +136,22 @@ impl Stage for ProxyClimb {
         if self.hud.paused {
             ctx.input.actions.cancel_all();
             if self.hud.menu(ctx, &mut self.settings) {
-                self.locked = ctx.input.capture_mouse(true);
+                self.locked = self.hud.touch.is_none() && ctx.input.capture_mouse(true);
                 self.hud.paused = false;
                 self.hud.played = true;
                 self.sim.player.prev = self.sim.player.pos;
             }
             return;
         }
-        let locked = ctx.input.mouse_captured();
-        if self.locked && !locked {
-            self.pause();
-            ctx.time.reset();
-            ctx.input.actions.cancel_all();
-            return;
-        }
         ctx.time.paused = false;
         ctx.delta = ctx.delta.min(0.1);
-        self.locked = locked;
-        if !locked && ctx.input.mouse_pressed(volta::MouseButton::Left) {
+        self.locked = locked && self.hud.touch.is_none();
+        if locked && self.hud.touch.is_some() {
+            ctx.input.capture_mouse(false);
+        } else if !locked
+            && self.hud.touch.is_none()
+            && ctx.input.mouse_pressed(volta::MouseButton::Left)
+        {
             self.locked = ctx.input.capture_mouse(true);
         }
         let keys = &ctx.input;
@@ -155,11 +174,21 @@ impl Stage for ProxyClimb {
                 self.sim.combat.weapon = i
             }
         }
-        let fired = keys.actions.pressed_or_held("fire");
+        let fired = keys.actions.pressed_or_held("fire") || touch.fire;
         let stick = keys.actions.axis2("move");
-        let tap = keys.actions.pressed("fire");
-        let [dx, dy] = keys.mouse_look().to_array();
+        let stick = if touch.stick.length_squared() > stick.length_squared() {
+            touch.stick
+        } else {
+            stick
+        };
+        let tap = keys.actions.pressed("fire") || touch.trigger;
+        // A thumb has much less travel than a mouse. A 200 px swipe turns ~90°.
+        let [dx, dy] = (keys.mouse_look() + touch.look * 3.).to_array();
         let s = &mut self.sim;
+        if touch.weapon_step != 0 {
+            s.combat.weapon = (s.combat.weapon as i32 + touch.weapon_step)
+                .rem_euclid(combat::NAMES.len() as i32) as usize;
+        }
         s.motion = self.settings.get().camera_motion;
         s.auto_jump = self.settings.get().auto_jump;
         let sensitivity = self.settings.get().sensitivity * 0.0026;
@@ -172,11 +201,15 @@ impl Stage for ProxyClimb {
                     1.
                 })
         .clamp(-0.42, 1.25);
-        s.camera.zoom = (s.camera.zoom - (keys.scroll() * 0.1).clamp(-0.2, 0.2)).clamp(0.65, 1.7);
+        s.camera.zoom = (s.camera.zoom / touch.pinch.unwrap_or(1.)
+            - (keys.scroll() * 0.1).clamp(-0.2, 0.2))
+        .clamp(0.65, 1.7);
         s.input = Controls {
+            touch: self.hud.touch.is_some(),
             forward: -stick.y,
             side: stick.x,
-            sprint: keys.actions.pressed_or_held("sprint"),
+            sprint: keys.actions.pressed_or_held("sprint")
+                || touch.stick.length() >= touch::SPRINT_THRESHOLD,
             space: keys.actions.pressed_or_held("jump"),
             ctrl: keys.actions.pressed_or_held("crouch"),
             fire: fired,
@@ -194,6 +227,9 @@ impl Stage for ProxyClimb {
         s.input.interact = a.pressed("interact");
         s.input.descend = a.pressed_or_held("descend");
         s.input.detonate = a.pressed("detonate");
+        if let Some(pad) = &mut self.hud.touch {
+            pad.apply_tick(&mut s.input);
+        }
         s.tick()
     }
     fn update(&mut self, ctx: &mut Context<'_>) {

@@ -12,6 +12,7 @@ Choose the filter that covers the change.
 ```sh
 cargo test --locked --lib regression::assets::
 cargo test --locked --lib regression::gameplay::
+cargo test --locked --lib touch::tests::
 cargo test --locked --lib regression::dynamics::
 cargo test --locked --lib regression::traversal
 cargo test --locked --lib climb_a_breached_house
@@ -52,4 +53,6 @@ mouse. Dispatch synthetic pointer events on the canvas. Use
 `window.__browserInputSafety.allowSimulatedLock(true)` for a successful request,
 `releaseSimulatedLock()` for lock loss and `allowSimulatedLock(false)` for denial.
 Check that `state().nativeLocked` stays false. The browser check also exercises
-saved preferences, pause and the right-drag camera fallback.
+saved preferences, pause and the right-drag camera fallback. It then reuses the
+same browser with `openGamePage({browser, mobile:true})` to check the portrait
+and landscape touch controls. Touch pointers must never request mouse lock.

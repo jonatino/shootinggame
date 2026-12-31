@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn touch_stick_walks_proportionally_then_sprints_up_a_wall() {
+    let mut s = empty(801);
+    s.input.touch = true;
+    s.input.forward = 0.5;
+    advance(&mut s, 60);
+    assert!((s.player.vel.z + WALK * 0.5).abs() < 0.001);
+
+    block(&mut s, vec3(-2., 0., -6.), ivec3(16, 32, 16), 5, true);
+    s.input.forward = 1.;
+    s.input.sprint = true;
+    advance(&mut s, 35);
+    assert!(matches!(s.player.mode, Mode::Climb(_)));
+    assert!(s.hint.contains("JUMP"), "{}", s.hint);
+}
+
+#[test]
 fn jump_reaches_peak_and_repeats_only_with_auto_jump() {
     let mut s = empty(705);
     for repeat in [false, true] {

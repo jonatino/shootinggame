@@ -1,4 +1,5 @@
 use super::*;
+mod mobile;
 use volta::{Color, Draw, font::Font};
 use volta::{Vec2, glam::vec2};
 
@@ -42,7 +43,12 @@ impl Default for Prefs {
             invert_y: false,
             camera_motion: 1.,
             auto_jump: true,
-            quality: "high".into(),
+            quality: if volta::Platform.has_touch_screen() {
+                "balanced"
+            } else {
+                "high"
+            }
+            .into(),
         }
     }
 }
@@ -61,6 +67,58 @@ impl Prefs {
             self.quality = "high".into()
         }
     }
+
+    fn motion_label(&self) -> &'static str {
+        if self.camera_motion > 0.35 {
+            "Full"
+        } else if self.camera_motion > 0. {
+            "Reduced"
+        } else {
+            "Off"
+        }
+    }
+    fn quality_label(&self) -> &'static str {
+        ["High", "Balanced", "Performance"][self.quality() as usize]
+    }
+}
+
+fn set_sensitivity(prefs: &mut AutoSave<Prefs>, position: f32) {
+    let value = (position * 45.).round() * 0.05 + 0.25;
+    if prefs.get().sensitivity != value {
+        prefs.edit().sensitivity = value;
+    }
+}
+
+enum Setting {
+    Invert,
+    Jump,
+    Motion,
+    Graphics,
+}
+impl Setting {
+    fn toggle(self, prefs: &mut Prefs) {
+        match self {
+            Self::Invert => prefs.invert_y = !prefs.invert_y,
+            Self::Jump => prefs.auto_jump = !prefs.auto_jump,
+            Self::Motion => {
+                prefs.camera_motion = if prefs.camera_motion > 0.35 {
+                    0.35
+                } else if prefs.camera_motion > 0. {
+                    0.
+                } else {
+                    1.
+                };
+            }
+            Self::Graphics => {
+                prefs.quality = match prefs.quality() {
+                    0 => "balanced",
+                    1 => "performance",
+                    _ => "high",
+                }
+                .into();
+            }
+        }
+    }
 }
 #[derive(Default)]
 pub struct Hud {
@@ -71,6 +129,7 @@ pub struct Hud {
     pub mouse: Vec2,
     pub slider: volta::Drag,
     pub meter: volta::FrameMeter,
+    pub touch: Option<touch::Pad>,
 }
 struct Panel {
     left: f32,
@@ -146,6 +205,9 @@ impl Hud {
         }
     }
     pub fn menu(&mut self, ctx: &volta::Context<'_>, prefs: &mut volta::AutoSave<Prefs>) -> bool {
+        if let Some(pad) = &self.touch {
+            return self.touch_menu(ctx, prefs, pad.layout.area);
+        }
         let panel = Panel::new(ctx.size, self.expanded);
         let [x, y] = panel.local(self.mouse).to_array();
         let click = ctx.input.mouse_pressed(volta::MouseButton::Left);
@@ -171,46 +233,24 @@ impl Hud {
             .slider
             .slider(ctx.input, area, screen_x(282.)..=screen_x(410.))
         {
-            let value = (position * 45.).round() * 0.05 + 0.25;
-            if prefs.get().sensitivity != value {
-                prefs.edit().sensitivity = value;
-            }
+            set_sensitivity(prefs, position);
             return false;
         }
         if click && (23.0..417.).contains(&x) {
-            match y as i32 {
-                270..=304 => prefs.edit().invert_y = !prefs.get().invert_y,
-                306..=342 => prefs.edit().auto_jump = !prefs.get().auto_jump,
-                345..=381 => {
-                    prefs.edit().camera_motion = if prefs.get().camera_motion > 0.35 {
-                        0.35
-                    } else if prefs.get().camera_motion > 0. {
-                        0.
-                    } else {
-                        1.
-                    }
-                }
-                384..=423 => {
-                    prefs.edit().quality = match prefs.get().quality() {
-                        0 => "balanced",
-                        1 => "performance",
-                        _ => "high",
-                    }
-                    .into()
-                }
+            let setting = match y as i32 {
+                270..=304 => Setting::Invert,
+                306..=342 => Setting::Jump,
+                345..=381 => Setting::Motion,
+                384..=423 => Setting::Graphics,
                 _ => return false,
-            }
+            };
+            setting.toggle(prefs.edit());
         }
         false
     }
-    pub fn draw(&self, rc: &mut Draw, sim: &game::Sim, prefs: &Prefs) {
-        let [w, h] = rc.size().to_array();
-        let mut c = Canvas {
-            rc,
-            font: Font::shaped(16.),
-            o: Vec2::ZERO,
-            scale: (w / 800.).min(h / 580.).clamp(0.45, 1.),
-        };
+    fn desktop_stats(&self, c: &mut Canvas, sim: &Sim, hc: u32) {
+        let [w, h] = c.rc.size().to_array();
+        let hp = sim.player.hp;
         {
             c.round(12., 12., 366., 376., DARK, 0.91);
             for (i, line) in HELP.iter().enumerate() {
@@ -229,14 +269,6 @@ impl Hud {
         }
         let width = w / c.scale;
         let height = h / c.scale;
-        let hp = sim.player.hp;
-        let hc = if hp > 50. {
-            0x5ed068
-        } else if hp > 25. {
-            0xe8b04a
-        } else {
-            0xe25a4a
-        };
         let weapon = sim.combat.weapon;
         let ammo = if weapon == 5 {
             format!("{} PLANTED · F", sim.combat.charges.len())
@@ -334,6 +366,31 @@ impl Hud {
             }
             prev = Some(p);
         }
+    }
+    pub fn draw(&self, rc: &mut Draw, sim: &game::Sim, prefs: &Prefs) {
+        let [w, h] = rc.size().to_array();
+        let mut c = Canvas {
+            rc,
+            font: Font::shaped(16.),
+            o: Vec2::ZERO,
+            scale: (w / 800.).min(h / 580.).clamp(0.45, 1.),
+        };
+        let hp = sim.player.hp;
+        let hc = if hp > 50. {
+            0x5ed068
+        } else if hp > 25. {
+            0xe8b04a
+        } else {
+            0xe25a4a
+        };
+        if let Some(pad) = &self.touch {
+            if self.paused {
+                self.draw_touch_menu(&mut c, pad.layout.area, prefs);
+                return;
+            }
+        } else {
+            self.desktop_stats(&mut c, sim, hc);
+        }
         let stats_left = w - 226. * c.scale;
         c.scale = 1.;
         let (cx, cy) = (w * 0.5, h * 0.5);
@@ -388,6 +445,10 @@ impl Hud {
             for k in [-d, d] {
                 c.line((cx - d, cy + k), (cx + d, cy - k), 3. * scale, 0xff463c)
             }
+        }
+        if let Some(pad) = &self.touch {
+            pad.draw(&mut c, sim, hc);
+            return;
         }
         if !sim.hint.is_empty() && !self.paused {
             let count = sim.hint.chars().count() as f32;
@@ -483,20 +544,9 @@ impl Hud {
                     c.label(396., y, "✓", 14., DARK)
                 }
             }
-            let motion = if prefs.camera_motion > 0.35 {
-                "Full"
-            } else if prefs.camera_motion > 0. {
-                "Reduced"
-            } else {
-                "Off"
-            };
             for (label, y, option) in [
-                ("Camera motion", 355., motion),
-                (
-                    "Graphics",
-                    395.,
-                    ["High", "Balanced", "Performance"][prefs.quality() as usize],
-                ),
+                ("Camera motion", 355., prefs.motion_label()),
+                ("Graphics", 395., prefs.quality_label()),
             ] {
                 c.label(28., y, label, 12., PALE);
                 c.round(270., y - 5., 142., 27., 0x202a34, 1.);

@@ -35,7 +35,7 @@ function findBrowserExecutable() {
 }
 
 // Every page uses the packaged Volta game and the same early input guard.
-async function openGamePage({browser:sharedBrowser}={}) {
+async function openGamePage({browser:sharedBrowser, mobile=false}={}) {
   const server = await startStaticServer(projectRoot);
   let browser=sharedBrowser,context;
   try {
@@ -44,7 +44,10 @@ async function openGamePage({browser:sharedBrowser}={}) {
       headless: true,
       args: browserArgs
     });
-    context = await browser.newContext({viewport: {width: 480, height: 270}});
+    context = await browser.newContext({
+      viewport: mobile ? {width:390, height:844} : {width:480, height:270},
+      hasTouch: mobile, isMobile: mobile, deviceScaleFactor: mobile ? 2 : 1
+    });
     /* This applies to every page/frame and every navigation, before game code.
        Never permit a test to call native pointer lock, including headless runs. */
     await context.addInitScript({path:path.join(projectRoot,'tests','browser','input-safety.js')});

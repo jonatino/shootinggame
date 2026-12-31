@@ -320,20 +320,26 @@ impl Sim {
             Some(Action::Over(v)) => {
                 self.target = Some(v.landing.point);
                 if v.through {
-                    "SPACE  Vault"
+                    self.input.prompt("SPACE  Vault", "JUMP to vault")
                 } else {
-                    "SPACE  Pull up"
+                    self.input.prompt("SPACE  Pull up", "JUMP to pull up")
                 }
             }
             Some(Action::Grab(c)) => {
                 self.target = Some(c.anchor.point);
                 if c.entry == Entry::Jumping {
-                    "SPACE  Jump to ledge"
+                    self.input
+                        .prompt("SPACE  Jump to ledge", "JUMP to reach ledge")
                 } else {
-                    "SHIFT + W  Climb    SPACE  Grab"
+                    self.input.prompt(
+                        "SHIFT + W  Climb    SPACE  Grab",
+                        "Sprint to climb · JUMP to grab",
+                    )
                 }
             }
-            None if self.player.grounded && self.ledge_below().is_some() => "C  Hang from edge",
+            None if self.player.grounded && self.ledge_below().is_some() => self
+                .input
+                .prompt("C  Hang from edge", "DOWN to hang from edge"),
             None => "",
         }
         .into()
@@ -342,14 +348,23 @@ impl Sim {
     pub(super) fn climb_prompt(&mut self, climb: Climb) -> String {
         if climb.entry == Entry::Jumping {
             self.target = Some(climb.anchor.point);
-            "W  Pull up    S  Drop"
+            self.input.prompt(
+                "W  Pull up    S  Drop",
+                "Stick up to pull up · Back to drop",
+            )
         } else if climb.entry == Entry::Attached
             && let Some(v) = self.over(climb, false)
         {
             self.target = Some(v.landing.point);
-            "W / SPACE  Pull up    A / D  Traverse    S  Drop"
+            self.input.prompt(
+                "W / SPACE  Pull up    A / D  Traverse    S  Drop",
+                "JUMP to pull up · Stick back to drop",
+            )
         } else {
-            "W Up   A/D Move   SPACE Boost   C Down   S Drop"
+            self.input.prompt(
+                "W Up   A/D Move   SPACE Boost   C Down   S Drop",
+                "JUMP to boost · Stick back to drop",
+            )
         }
         .into()
     }

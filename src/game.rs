@@ -15,6 +15,7 @@ pub const VEHICLE: usize = 1 << 20;
 
 #[derive(Default, Clone, Copy)]
 pub struct Controls {
+    pub touch: bool,
     pub forward: f32,
     pub side: f32,
     pub sprint: bool,
@@ -25,6 +26,18 @@ pub struct Controls {
     pub descend: bool,
     pub interact: bool,
     pub detonate: bool,
+}
+impl Controls {
+    pub fn clear(&mut self) {
+        *self = Self {
+            touch: self.touch,
+            ..Self::default()
+        };
+    }
+
+    pub fn prompt(self, desktop: &'static str, touch: &'static str) -> &'static str {
+        if self.touch { touch } else { desktop }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mode {
@@ -201,7 +214,7 @@ impl Sim {
                 shield: 1.5,
                 ..Default::default()
             };
-            self.input = Controls::default();
+            self.input.clear();
             let spawn = SPAWN.with_y(self.floor(SPAWN.with_y(12.)));
             self.player.pos = self.push(spawn, RADIUS, HEIGHT, 0);
             self.player.prev = self.player.pos;
@@ -441,6 +454,14 @@ impl Sim {
         match self.player.mode {
             Mode::Drive(i) => {
                 let spec = &self.level.fleet[i];
+                if self.input.touch {
+                    let help = if spec.flight {
+                        "Land before exiting"
+                    } else {
+                        "Stick to steer and drive"
+                    };
+                    return format!("{} · {help}", spec.name);
+                }
                 let controls = if spec.flight {
                     "W/S forward/back · A/D yaw · SPACE rise · CTRL descend · E exit after landing"
                 } else {
@@ -454,24 +475,24 @@ impl Sim {
             }
             Mode::Climb(climb) => self.climb_prompt(climb),
             Mode::Free => {
+                let use_key = self.input.prompt("E", "USE");
                 if let Some(i) = self.nearby_vehicle() {
                     let spec = &self.level.fleet[i];
                     return format!(
-                        "E — {} {}",
+                        "{use_key} — {} {}",
                         if spec.flight { "pilot" } else { "drive" },
                         spec.name
                     );
                 }
                 if let Some(i) = self.nearby_pack() {
                     if let Some(w) = self.combat.packs[i].spec.kind.weapon() {
-                        return format!("E — equip {}", combat::NAMES[w]);
+                        return format!("{use_key} — equip {}", combat::NAMES[w]);
                     }
                     return if self.player.hp >= 100. {
-                        "HEALTH FULL"
+                        "HEALTH FULL".into()
                     } else {
-                        "E — restore health"
-                    }
-                    .into();
+                        format!("{use_key} — restore health")
+                    };
                 }
                 self.approach_prompt()
             }
@@ -566,7 +587,14 @@ impl Sim {
             (false, true) => 0.12,
             _ => 5.,
         };
-        let target = dir * if run { SPRINT } else { WALK };
+        // Keep the unit vector for step and footing probes, but allow the
+        // thumbstick to creep along a ledge at less than walking speed.
+        let speed = if self.input.touch {
+            self.input.forward.hypot(self.input.side).min(1.)
+        } else {
+            1.
+        };
+        let target = dir * speed * if run { SPRINT } else { WALK };
         let mut vel = p.vel.lerp(target.with_y(p.vel.y), blend(rate, dt));
         let accel = (flat(vel - p.vel) / (dt * 12.)).clamp(Vec3::NEG_ONE, Vec3::ONE);
         self.pose.acceleration = self.pose.acceleration.lerp(accel, blend(18., dt));

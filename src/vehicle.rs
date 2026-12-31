@@ -211,15 +211,18 @@ impl Sim {
                 self.player.pos = p;
                 self.player.vel = Vec3::ZERO;
                 self.player.grounded = true;
-                self.input = Controls::default();
-                self.message("On foot — E to drive");
+                self.input.clear();
+                self.message(
+                    self.input
+                        .prompt("On foot — E to drive", "On foot · Tap USE to drive"),
+                );
                 return true;
             }
             self.message("Exit blocked — move to an open space");
             return true;
         }
         if let Some(i) = self.nearby_vehicle() {
-            self.input = Controls::default();
+            self.input.clear();
             self.player.mode = Mode::Drive(i);
             self.player.grounded = false;
             self.player.run = false;
