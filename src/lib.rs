@@ -79,7 +79,7 @@ impl ProxyClimb {
         let use_mouse = !gamepad && self.hud.touch.is_none();
         let start = ctx.input.pressed("pause");
         if ctx.input.interrupted()
-            || ctx.input.key_pressed(Key::Escape)
+            || ctx.input.pressed(Key::Escape)
             || touch.pause
             || (start && !paused)
             || ctx.input.mouse_capture_lost()
@@ -105,7 +105,7 @@ impl ProxyClimb {
         }
         if locked && !use_mouse {
             ctx.input.capture_mouse(false);
-        } else if !locked && use_mouse && ctx.input.mouse_pressed(volta::MouseButton::Left) {
+        } else if !locked && use_mouse && ctx.input.pressed(volta::MouseButton::Left) {
             ctx.input.capture_mouse(true);
         }
         let input = &*ctx.input;
@@ -123,7 +123,7 @@ impl ProxyClimb {
         .iter()
         .enumerate()
         {
-            if input.key_pressed(*k) {
+            if input.pressed(*k) {
                 self.sim.combat.weapon = i
             }
         }

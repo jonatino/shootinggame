@@ -174,10 +174,9 @@ impl Renderer {
     pub fn new(draw: &mut volta::Draw, level: &Level, quality: u8) -> Result<Self, String> {
         let composite =
             draw.shader_named("src/composite.wgsl", include_str!("composite.wgsl"), &[]);
-        let mut output = RenderTarget::default();
-        let scale = render_scale(draw, quality);
+        let mut output = RenderTarget::scaled(render_scale(draw, quality));
         let gpu = output
-            .prepare(draw, scale)
+            .prepare(draw)
             .ok_or("Volta mesh device unavailable")?;
         let device = gpu.device;
         let pass = mesh::MeshPass::new(
@@ -302,8 +301,8 @@ impl Renderer {
     }
     pub fn draw(&mut self, draw: &mut volta::Draw, sim: &Sim) {
         let alpha = draw.interpolation();
-        let scale = render_scale(draw, self.quality);
-        let Some(gpu) = self.output.prepare(draw, scale) else {
+        self.output.set_scale(render_scale(draw, self.quality));
+        let Some(gpu) = self.output.prepare(draw) else {
             return;
         };
         let (w, h) = gpu.size;

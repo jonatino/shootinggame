@@ -129,11 +129,8 @@ pub struct Hud {
     pub touch: Option<touch::Pad>,
 }
 fn fitted_panel(size: Vec2, area: volta::Bounds, max_scale: f32) -> volta::Transform2D {
-    let available = area.size().clamp(size * 0.2, size * max_scale);
-    volta::Transform2D::fit(
-        size,
-        volta::Bounds::from_size(Vec2::ZERO, available).with_center(area.center()),
-    )
+    let scale = (area.size() / size).min_element().clamp(0.2, max_scale);
+    volta::Transform2D::new(area.center() - size * (0.5 * scale), scale)
 }
 fn desktop_panel(size: Vec2, expanded: bool) -> volta::Transform2D {
     let height = if expanded { 506. } else { 250. };
@@ -205,7 +202,7 @@ impl Hud {
         let panel = desktop_panel(ctx.size(), self.expanded);
         let input = ctx.input.in_panel(panel);
         self.play_hovered = input.hovered(PLAY);
-        if ctx.input.key_pressed(volta::Key::Enter) || input.clicked(PLAY) {
+        if ctx.input.pressed(volta::Key::Enter) || input.clicked(PLAY) {
             return true;
         }
         if input.clicked(rect(28., 191., 384., 40.)) {

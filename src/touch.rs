@@ -184,13 +184,13 @@ impl Pad {
             (Detonate, "detonate"),
             (Fire, "fire"),
         ];
-        let touches = input.touches();
+        let local = input.in_panel(self.layout.transform());
         let mut taps = [false; BUTTONS.len()];
         let mut frame = Frame::default();
         let mut pan = Vec2::ZERO;
         let pinching = self.pinch.active();
-        for t in touches.iter().filter(|t| t.is_real_touch()) {
-            let p = self.layout.transform().unproject(t.position);
+        for t in local.touches().filter(|t| t.is_real_touch()) {
+            let p = t.position;
             if t.phase == TouchPhase::Started {
                 let action = self.layout.hit(p, seat, planted);
                 if action != Look && self.held(action) {
@@ -233,7 +233,7 @@ impl Pad {
         let fingers = &self.fingers;
         frame.pinch = self
             .pinch
-            .update(touches.iter(), |t| {
+            .update(input.touches().iter(), |t| {
                 fingers.get(&t.id).is_some_and(|f| f.action == Look)
             })
             .map(|(ratio, _)| ratio);
