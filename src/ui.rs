@@ -83,9 +83,14 @@ impl Prefs {
     }
 }
 
-fn set_sensitivity(prefs: &mut AutoSave<Prefs>, position: f32) {
-    let value = (position * 45.).round() * 0.05 + 0.25;
-    prefs.set(|p| &mut p.sensitivity, value);
+fn sensitivity(track: volta::Bounds, hit: volta::Bounds) -> volta::Slider {
+    volta::Slider::new(track, 0.25..=2.5)
+        .step(0.05)
+        .hit_area(hit)
+}
+
+fn desktop_slider() -> volta::Slider {
+    sensitivity(rect(282., 247., 128., 4.), rect(265., 232., 152., 36.))
 }
 
 enum Setting {
@@ -230,6 +235,14 @@ impl<'a> Canvas<'a, '_> {
     fn box_at(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, alpha: f32) {
         self.rc.rect(rect(x, y, w, h), rgb(c).with_alpha(alpha));
     }
+    fn slider(&mut self, slider: volta::Slider, value: f32) -> Vec2 {
+        let track = slider.track();
+        let thumb = slider.thumb(value);
+        self.rc.rect(track, rgb(0x455566));
+        self.rc
+            .rect(track.split_horizontal(thumb.x - track.start_x).0, rgb(GOLD));
+        thumb
+    }
     fn round(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, a: f32) {
         self.rc
             .rounded_rect(rect(x, y, w, h), 5., rgb(c).with_alpha(a));
@@ -293,9 +306,8 @@ impl Hud {
             return false;
         }
 
-        let track = rect(265., 232., 152., 36.);
-        if let Some(position) = input.slider(&mut self.slider, track, 282.0..=410.0) {
-            set_sensitivity(prefs, position);
+        if let Some(value) = desktop_slider().update(&input, &mut self.slider) {
+            prefs.set(|p| &mut p.sensitivity, value);
             return false;
         }
         for (y, height, setting) in [
@@ -611,10 +623,8 @@ impl Hud {
                     12.,
                     PALE,
                 );
-                c.box_at(282., 247., 128., 4., 0x455566, 1.);
-                let dist = (prefs.sensitivity - 0.25) / 2.25 * 128.;
-                c.box_at(282., 247., dist, 4., GOLD, 1.);
-                c.round(276. + dist, 243., 12., 12., GOLD, 1.);
+                let thumb = c.slider(desktop_slider(), prefs.sensitivity);
+                c.round(thumb.x - 6., thumb.y - 6., 12., 12., GOLD, 1.);
                 for (label, y, checked) in [
                     ("Invert vertical look", 279., prefs.invert_y),
                     ("Hold Space to repeat jumps", 317., prefs.auto_jump),

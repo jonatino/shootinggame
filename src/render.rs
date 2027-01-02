@@ -689,8 +689,11 @@ impl<'a> Scene<'a, '_> {
             object,
             material: self.material,
             transparent: tint.w < 1.,
-            shadow_only: false,
-            casts_shadow: self.shadows && flags[1] == 0. && tint.w >= 1.,
+            passes: if self.shadows && flags[1] == 0. && tint.w >= 1. {
+                mesh::MeshPasses::Both
+            } else {
+                mesh::MeshPasses::Camera
+            },
         });
     }
     fn shape(&mut self, id: usize, m: Mat4, c: Vec4, unlit: bool) {

@@ -11,6 +11,10 @@ fn mobile_panel(area: Bounds, expanded: bool) -> volta::Transform2D {
     volta::Transform2D::fit(size, area.inset(10.), 0.2..=1.12)
 }
 
+fn mobile_slider() -> volta::Slider {
+    sensitivity(rect(181., 74., 141., 4.), rect(166., 54., 176., 44.))
+}
+
 impl Hud {
     pub fn update_device(&mut self, ctx: &Context<'_>) {
         if ctx.input.device() == Device::Touch || ctx.input.has_real_touch() {
@@ -36,9 +40,8 @@ impl Hud {
         let panel = mobile_panel(area, self.expanded);
         let input = ctx.input.in_panel(panel);
         if self.expanded {
-            let track = rect(166., 54., 176., 44.);
-            if let Some(value) = input.slider(&mut self.slider, track, 181.0..=322.0) {
-                set_sensitivity(prefs, value);
+            if let Some(value) = mobile_slider().update(&input, &mut self.slider) {
+                prefs.set(|p| &mut p.sensitivity, value);
                 return false;
             }
             if input.clicked(rect(238., 5., 102., 49.)) {
@@ -134,10 +137,8 @@ impl Hud {
                 13.,
                 PALE,
             );
-            let dist = (prefs.sensitivity - 0.25) / 2.25 * 141.;
-            c.box_at(181., 74., 141., 4., 0x455566, 1.);
-            c.box_at(181., 74., dist, 4., GOLD, 1.);
-            c.disc(vec2(181. + dist, 76.), 9., GOLD, 1.);
+            let thumb = c.slider(mobile_slider(), prefs.sensitivity);
+            c.disc(thumb, 9., GOLD, 1.);
             let toggle = |on| if on { "On" } else { "Off" };
             for (i, (label, value)) in [
                 ("Invert vertical look", toggle(prefs.invert_y)),

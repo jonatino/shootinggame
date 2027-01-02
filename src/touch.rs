@@ -145,11 +145,11 @@ impl Pad {
     }
 
     pub fn held(&self, action: Action) -> bool {
-        self.fingers.iter().any(|f| f.target == action)
+        self.fingers.held(action)
     }
 
     pub fn stick(&self) -> (Vec2, Vec2) {
-        let Some(f) = self.fingers.iter().find(|f| f.target == Action::Move) else {
+        let Some(f) = self.fingers.find(Action::Move) else {
             return (self.layout.stick, Vec2::ZERO);
         };
         // Keep the floating pad clear of the fire button on narrow screens.
