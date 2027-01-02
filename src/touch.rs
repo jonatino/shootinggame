@@ -209,11 +209,7 @@ impl Pad {
             }
         }
         // Pinching only involves fingers on open ground, never the stick or FIRE.
-        let fingers = &self.fingers;
-        frame.zoom = local.zoom_if(&mut self.gesture, |_, id| {
-            id.and_then(|id| fingers.get(id))
-                .is_some_and(|f| f.target == Look)
-        });
+        frame.zoom = self.fingers.zoom(&mut self.gesture, Look);
         if !frame.zoom.blocks_pan {
             frame.look += pan;
         }
