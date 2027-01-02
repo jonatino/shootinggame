@@ -1,7 +1,9 @@
 //! Screen-space controls. A finger owns the action it started on until it lifts,
 //! even when the player drags across the rest of the HUD.
 use crate::game::{Mode, Sim};
-use volta::{Bounds, InputSystem, Pinch, TouchPhase, TouchStick, TouchTracker, Vec2, rect, vec2};
+use volta::{
+    Bounds, InputSystem, TouchPhase, TouchStick, TouchTracker, Vec2, ZoomGesture, rect, vec2,
+};
 
 pub const SPRINT_THRESHOLD: f32 = 0.9;
 
@@ -123,7 +125,7 @@ struct Finger {
 #[derive(Default)]
 pub struct Frame {
     pub look: Vec2,
-    pub pinch: Option<f32>,
+    pub zoom: volta::Zoom,
     pub weapon_step: i32,
     pub pause: bool,
 }
@@ -131,7 +133,7 @@ pub struct Frame {
 pub struct Pad {
     pub layout: Layout,
     fingers: TouchTracker<Finger>,
-    pinch: Pinch,
+    gesture: ZoomGesture,
 }
 
 impl Pad {
@@ -139,13 +141,13 @@ impl Pad {
         Self {
             layout: Layout::new(area),
             fingers: TouchTracker::new(),
-            pinch: Pinch::default(),
+            gesture: ZoomGesture::default(),
         }
     }
 
     pub fn reset(&mut self) {
         self.fingers.clear();
-        self.pinch = Pinch::default();
+        self.gesture = ZoomGesture::default();
     }
 
     pub fn held(&self, action: Action) -> bool {
@@ -227,11 +229,11 @@ impl Pad {
         }
         // Pinching only involves fingers on open ground, never the stick or FIRE.
         let fingers = &self.fingers;
-        let pinch = local.pinch(&mut self.pinch, |t| {
-            fingers.get(&t.id).is_some_and(|f| f.action == Look)
+        frame.zoom = local.zoom_if(&mut self.gesture, |_, id| {
+            id.and_then(|id| fingers.get(&id))
+                .is_some_and(|f| f.action == Look)
         });
-        frame.pinch = pinch.zoom.map(|(ratio, _)| ratio);
-        if !pinch.blocks_pan {
+        if !frame.zoom.blocks_pan {
             frame.look += pan;
         }
         let stick = self.stick().1;
@@ -315,7 +317,7 @@ mod tests {
         );
         assert_eq!(drag.look, vec2(72., -23.));
         assert!(!pad.held(Action::Jump));
-        assert!(drag.pinch.is_none());
+        assert!(drag.zoom.anchor.is_none());
         let release = feed(
             &mut pad,
             &[finger(2, Cancelled, 0., 0.), finger(1, Moved, 106., 284.)],
@@ -406,7 +408,7 @@ mod tests {
             Seat::Foot,
             false,
         );
-        assert_eq!(frame.pinch, Some(1.5));
+        assert_eq!(frame.zoom.factor, 1.5);
         assert_eq!(frame.look, Vec2::ZERO);
         feed(
             &mut p,

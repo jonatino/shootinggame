@@ -146,7 +146,7 @@ impl ProxyClimb {
         s.camera.pitch = (s.camera.pitch
             + dy * sensitivity * if self.settings.invert_y { -1. } else { 1. })
         .clamp(-0.42, 1.25);
-        s.camera.zoom = (s.camera.zoom / touch.pinch.unwrap_or(1.)
+        s.camera.zoom = (s.camera.zoom / touch.zoom.factor
             - input.axis("zoom") * ctx.delta()
             - (input.scroll() * 0.1).clamp(-0.2, 0.2))
         .clamp(0.65, 1.7);
@@ -299,7 +299,7 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
         .normalize(Prefs::normalize)
         .debounce(0.2);
     #[cfg(not(target_arch = "wasm32"))]
-    let benchmark = volta::arg("benchmark").is_some() || benchmark_60();
+    let benchmark = benchmarking();
     #[cfg(not(target_arch = "wasm32"))]
     let now = if benchmark { 41 } else { now };
     let sim = Sim::new(
@@ -316,12 +316,17 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
     })
 }
 
+fn benchmarking() -> bool {
+    cfg!(not(target_arch = "wasm32")) && (volta::arg("benchmark").is_some() || benchmark_60())
+}
+
 fn benchmark_60() -> bool {
     cfg!(not(target_arch = "wasm32")) && volta::arg("benchmark-60").is_some()
 }
 
 volta::game!(
     Game::new("PROXY CLIMB — RPG DESTRUCTION")
+        .isolated(benchmarking())
         .window_size(1280, 800)
         .fixed_hz(game::HZ)
         .max_delta(0.1)

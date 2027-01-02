@@ -141,6 +141,11 @@ pub struct Camera {
     pub faded: Vec<usize>,
 }
 impl Camera {
+    pub fn projection(&self, eye: Vec3, aspect: f32) -> Mat4 {
+        use volta::glam::camera::rh::{proj::directx, view};
+        directx::perspective(self.fov.to_radians(), aspect, 0.1, 500.)
+            * view::look_to_mat4(eye, self.dir, Vec3::Y)
+    }
     pub fn forward(&self) -> Vec3 {
         vec3(-self.yaw.sin(), 0., -self.yaw.cos())
     }

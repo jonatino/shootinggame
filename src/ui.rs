@@ -410,20 +410,14 @@ impl Hud {
             // collision. The chevron marks the grip or the actual landing.
             let cam = &sim.camera;
             let (position, eye) = sim.render_positions(c.rc.interpolation());
-            let to = point - eye;
-            let depth = to.dot(cam.dir);
-            if depth > 0.1 {
-                let right = cam.dir.cross(Vec3::Y).normalize_or_zero();
-                let up = right.cross(cam.dir);
-                let scale = cy / (depth * (cam.fov.to_radians() * 0.5).tan());
-                let x = cx + scale * to.dot(right);
-                let y = cy - scale * to.dot(up);
+            let viewport = c.rc.bounds();
+            let view = cam.projection(eye, w / h);
+            let project = |point| volta::spatial::project(view, point, viewport);
+            if let Some(marker) = project(point) {
                 // Keep the marker clear of the player's silhouette.
-                let head = position + Vec3::Y * 2.2 - eye;
-                let top = cy
-                    - cy * head.dot(up)
-                        / (head.dot(cam.dir).max(0.1) * (cam.fov.to_radians() * 0.5).tan());
-                let tip = y.min(top).max(20.);
+                let head = project(position + Vec3::Y * 2.2);
+                let x = marker.x;
+                let tip = head.map_or(marker.y, |p| marker.y.min(p.y)).max(20.);
                 for (pad, color) in [(2., DARK), (0., GOLD)] {
                     for i in 0..6 {
                         let side = i as f32 * 1.7;

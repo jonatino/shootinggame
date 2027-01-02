@@ -329,8 +329,7 @@ impl Renderer {
         let cam = &sim.camera;
         let (position, eye) = sim.render_positions(alpha);
         let aspect = w as f32 / h as f32;
-        let view = directx::perspective(cam.fov.to_radians(), aspect, 0.1, 500.)
-            * view::look_to_mat4(eye, cam.dir, Vec3::Y);
+        let view = cam.projection(eye, aspect);
         let sun = directx::orthographic(-80., 80., -80., 80., 0.5, 220.)
             * view::look_at_mat4(vec3(40., 60., 25.), Vec3::ZERO, Vec3::Y);
         let mut frame = [0.; FRAME_FLOATS];
