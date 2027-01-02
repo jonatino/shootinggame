@@ -222,13 +222,10 @@ struct Canvas<'a, 'pass> {
     rc: &'a mut Draw<'pass>,
     font: &'a Font,
 }
-impl Canvas<'_, '_> {
+impl<'a> Canvas<'a, '_> {
     fn transformed(&mut self, t: volta::Transform2D, paint: impl FnOnce(&mut Canvas)) {
         let font = self.font;
         self.rc.transformed(t, |rc| paint(&mut Canvas { rc, font }));
-    }
-    fn width(&self, text: &str, size: f32) -> f32 {
-        self.font.text(text).size(size).measure().width
     }
     fn box_at(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, alpha: f32) {
         self.rc.rect(rect(x, y, w, h), rgb(c).with_alpha(alpha));
@@ -241,10 +238,23 @@ impl Canvas<'_, '_> {
         self.text(x, y, text, size, color, volta::Anchor::TopLeft)
     }
     fn text(&mut self, x: f32, y: f32, text: &str, size: f32, color: u32, anchor: volta::Anchor) {
+        self.layout(text, size, color, anchor)
+            .at(vec2(x, y))
+            .draw(self.rc);
+    }
+    fn layout<'t>(
+        &self,
+        text: &'t str,
+        size: f32,
+        color: u32,
+        anchor: volta::Anchor,
+    ) -> volta::TextLayout<'t>
+    where
+        'a: 't,
+    {
         let label = self
             .font
             .text(text)
-            .at(vec2(x, y))
             .size(size)
             .anchor(anchor)
             .snap()
@@ -254,7 +264,7 @@ impl Canvas<'_, '_> {
         } else {
             label
         };
-        label.draw(self.rc);
+        label.layout()
     }
     fn centered(&mut self, x: f32, y: f32, text: &str, size: f32, color: u32) {
         self.text(x, y, text, size, color, volta::Anchor::TopCenter)
@@ -326,14 +336,10 @@ impl Hud {
                         .map(volta::Prompt::label)
                         .filter(|label| !label.is_empty())
                         .unwrap_or(part);
-                    c.label(
-                        x,
-                        24. + i as f32 * 19.8,
-                        part,
-                        12.,
-                        if j % 2 == 1 { GOLD } else { PALE },
-                    );
-                    x += c.width(part, 12.);
+                    let color = if j % 2 == 1 { GOLD } else { PALE };
+                    let piece = c.layout(part, 12., color, volta::Anchor::TopLeft);
+                    piece.at(vec2(x, 24. + i as f32 * 19.8)).draw(c.rc);
+                    x += piece.size().x;
                 }
             }
         }
@@ -348,20 +354,27 @@ impl Hud {
         } else {
             "∞ / ∞".into()
         };
-        let label = combat::NAMES[weapon];
-        let ammo_width = c.width(&ammo, 12.);
-        let text_width = c.width(label, 12.) + c.width("   ", 12.) + ammo_width;
+        let name = c.layout(combat::NAMES[weapon], 12., GOLD, volta::Anchor::TopLeft);
+        let ammo = c.layout(&ammo, 12., PALE, volta::Anchor::TopRight);
+        let gap = c.font.text("   ").size(12.).measure().width;
+        let text_width = name.size().x + gap + ammo.size().x;
         let box_width = (text_width + 26.).max(266.);
         let x = width - 12. - box_width;
         c.round(x, 12., box_width, 88., DARK, 0.91);
-        c.label(width - 25. - text_width, 24., label, 12., GOLD);
-        c.label(width - 25. - ammo_width, 24., &ammo, 12., PALE);
-        let health = format!("HP {hp:.0}");
-        c.label(width - 25. - c.width(&health, 12.), 44., &health, 12., PALE);
+        name.at(vec2(width - 25. - text_width, 24.)).draw(c.rc);
+        ammo.at(vec2(width - 25., 24.)).draw(c.rc);
+        c.text(
+            width - 25.,
+            44.,
+            &format!("HP {hp:.0}"),
+            12.,
+            PALE,
+            volta::Anchor::TopRight,
+        );
         c.box_at(x + 13., 63., box_width - 26., 6., 0x333333, 1.);
         c.box_at(x + 13., 63., (box_width - 26.) * hp / 100., 6., hc, 1.);
         let audio = if self.sound { "AUDIO ON" } else { "AUDIO OFF" };
-        c.label(width - 25. - c.width(audio, 12.), 71., audio, 12., PALE);
+        c.text(width - 25., 71., audio, 12., PALE, volta::Anchor::TopRight);
         let bodies = sim.world.bodies.iter().filter(|b| !b.grid.fixed).count();
         let debris = sim
             .world
@@ -376,9 +389,18 @@ impl Hud {
         if !sim.world.fires.is_empty() {
             count.push_str(&format!(" · FIRES {}", sim.world.fires.len()))
         }
-        let l = c.width(&count, 12.);
-        c.round(width - 32. - l, height - 132., l + 20., 28., DARK, 0.91);
-        c.label(width - 22. - l, height - 127., &count, 12., GOLD);
+        let count = c.layout(&count, 12., GOLD, volta::Anchor::TopRight);
+        let pos = vec2(width - 22., height - 127.);
+        let bounds = count.bounds_at(pos);
+        c.round(
+            bounds.start_x - 10.,
+            height - 132.,
+            bounds.width() + 20.,
+            28.,
+            DARK,
+            0.91,
+        );
+        count.at(pos).draw(c.rc);
         c.round(width - 216., height - 97., 204., 85., DARK, 0.95);
         let paused = !self.played || c.rc.paused();
         let rate = c.rc.fps();
@@ -517,8 +539,9 @@ impl Hud {
                 .fit_width((stats_left - 46.).max(1.))
                 .anchor(volta::Anchor::Center)
                 .snap()
-                .color(rgb(PALE));
-            let width = hint.measure().width + 30.;
+                .color(rgb(PALE))
+                .layout();
+            let width = hint.size().x + 30.;
             let cx = cx.min(stats_left - width * 0.5).max(width * 0.5 + 6.);
             let y = h - 46.;
             c.round(cx - width * 0.5, y, width, 32., DARK, 0.88);

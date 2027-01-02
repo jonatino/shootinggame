@@ -325,8 +325,9 @@ impl Pad {
                     .fit_width((w - 42.).max(1.))
                     .anchor(volta::Anchor::Center)
                     .snap()
-                    .color(rgb(WHITE));
-                let width = hint.measure().width + 22.;
+                    .color(rgb(WHITE))
+                    .layout();
+                let width = hint.size().x + 22.;
                 let x = (w - width) * 0.5;
                 let y = if x > 165. {
                     layout.size.y - 48.

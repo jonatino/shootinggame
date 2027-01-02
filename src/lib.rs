@@ -271,16 +271,18 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
         "crumble-70", "crumble-80", "crumble-90",
         "glass", "glass-25", "glass-50", "glass-75", "jump", "pickup",
     ))?;
-    for &(name, bytes) in volta::sounds!("sfx/"; "kill", "hurt") {
-        setup.sound(name, bytes)?.priority(20);
+    for &(name, source) in volta::sounds!("sfx/"; "kill", "hurt") {
+        setup.sound(name, source.priority(20))?;
     }
-    for &(name, bytes) in volta::sounds!("sfx/"; "explosion", "cannon") {
-        setup.sound(name, bytes)?.priority(10);
+    for &(name, source) in volta::sounds!("sfx/"; "explosion", "cannon") {
+        setup.sound(name, source.priority(10))?;
     }
-    setup
-        .sound("hit", volta::sound!("sfx/hit.ogg"))?
-        .cooldown(0.025)
-        .random_pitch(0.97..1.03);
+    setup.sound(
+        "hit",
+        volta::sound!("sfx/hit.ogg")
+            .cooldown(0.025)
+            .random_pitch(0.97..1.03),
+    )?;
     setup.set_effect_limit(48);
     setup.font(
         "DejaVu Sans Mono",
