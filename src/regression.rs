@@ -9,18 +9,20 @@ use crate::game::*;
 use crate::level::*;
 use crate::voxel::*;
 use crate::*;
-fn prompts(touch: bool) -> Prompts {
+fn hint(sim: &Sim) -> String {
     let mut actions = volta::Actions::default();
     bind_actions(&mut actions);
-    let device = if touch {
+    let device = if sim.input.touch {
         volta::actions::Device::Touch
     } else {
         actions.device()
     };
-    Prompts::new(device, |name| actions.prompt_for(name, device))
+    ui::hint_text(sim, sim.input.touch, |name| {
+        actions.prompt_for(name, device)
+    })
 }
 fn city(seed: u64) -> Sim {
-    Sim::new(Level::load().unwrap(), seed, prompts(false))
+    Sim::new(Level::load().unwrap(), seed)
 }
 fn empty(seed: u64) -> Sim {
     let mut s = city(seed);

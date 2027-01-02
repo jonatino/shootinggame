@@ -20,7 +20,7 @@ const HELP: &[&str] = &[
     "*6* demolition charges    *fire* plant",
     "*detonate* detonate in sequence",
     "*interact* pick up / enter / exit vehicle",
-    "*wheel* camera   *M* audio   *ESC* settings",
+    "*wheel* camera   *mute* audio   *ESC* settings",
     "Driving  *move* drive / steer   *jump* brake",
     "Aircraft  *jump* rise   *crouch* descend",
     "*move* fly / yaw",
@@ -128,16 +128,94 @@ pub struct Hud {
     pub slider: volta::Drag,
     pub touch: Option<touch::Pad>,
 }
-fn fitted_panel(size: Vec2, area: volta::Bounds, max_scale: f32) -> volta::Transform2D {
-    let scale = (area.size() / size).min_element().clamp(0.2, max_scale);
-    volta::Transform2D::new(area.center() - size * (0.5 * scale), scale)
+pub(crate) fn hint_text(sim: &Sim, touch: bool, prompt: impl Fn(&str) -> volta::Prompt) -> String {
+    use game::Hint;
+    let jump = || prompt("jump").touch_label("JUMP");
+    let interact = || prompt("interact").touch_label("USE");
+    let movement = || prompt("move").touch_label("STICK");
+    let descend = || prompt("descend").touch_label("DOWN");
+    match &sim.hint {
+        Hint::None => String::new(),
+        Hint::Message(text) => text.clone(),
+        Hint::OnFoot => format!("On foot — {} to drive", interact().label()),
+        Hint::ChargeLimit => format!(
+            "CHARGE LIMIT · {} TO DETONATE",
+            prompt("detonate").touch_label("BLAST").label()
+        ),
+        Hint::Drive(i) => {
+            let spec = &sim.level.fleet[*i];
+            if touch {
+                let help = if spec.flight {
+                    "Land before exiting"
+                } else {
+                    "Stick to steer and drive"
+                };
+                return format!("{} · {help}", spec.name);
+            }
+            let controls = if spec.flight {
+                format!(
+                    "{} fly / yaw · {} rise · {} descend · {} exit after landing",
+                    movement().label(),
+                    jump().label(),
+                    prompt("crouch").label(),
+                    interact().label()
+                )
+            } else {
+                format!(
+                    "{} drive / steer · {} brake · {} exit",
+                    movement().label(),
+                    jump().label(),
+                    interact().label()
+                )
+            };
+            format!(
+                "{} · {:.0} km/h · {controls}",
+                spec.name,
+                sim.vehicles[*i].vel.length() * 3.6
+            )
+        }
+        Hint::Enter(i) => {
+            let spec = &sim.level.fleet[*i];
+            format!(
+                "{} — {} {}",
+                interact().label(),
+                if spec.flight { "pilot" } else { "drive" },
+                spec.name
+            )
+        }
+        Hint::Equip(w) => format!("{} — equip {}", interact().label(), combat::NAMES[*w]),
+        Hint::Heal => format!("{} — restore health", interact().label()),
+        Hint::Vault => format!("{}  Vault", jump().label()),
+        Hint::PullUp => format!("{}  Pull up", jump().label()),
+        Hint::JumpToLedge => format!("{}  Jump to ledge", jump().label()),
+        Hint::Grab if touch => format!("Sprint to climb · {} to grab", jump().label()),
+        Hint::Grab => format!(
+            "{} + forward  Climb    {}  Grab",
+            prompt("sprint").label(),
+            jump().label()
+        ),
+        Hint::Hang => format!("{}  Hang from edge", descend().label()),
+        Hint::Jumping => format!("{} forward to pull up · Back to drop", movement().label()),
+        Hint::Mantle => format!(
+            "{} to pull up · Move sideways to traverse · Back to drop",
+            jump().label()
+        ),
+        Hint::Climb if touch => format!("{} to boost · Stick back to drop", jump().label()),
+        Hint::Climb => format!(
+            "{} climb / traverse   {} boost   {} down   Back to drop",
+            movement().label(),
+            jump().label(),
+            descend().label()
+        ),
+    }
 }
+
 fn desktop_panel(size: Vec2, expanded: bool) -> volta::Transform2D {
     let height = if expanded { 506. } else { 250. };
-    fitted_panel(
+    volta::Transform2D::fit(
         vec2(440., height),
         volta::Bounds::from_size(Vec2::ZERO, size).inset_xy(16., 12.),
-        1.,
+        0.2..=1.,
     )
 }
 struct Canvas<'a, 'pass> {
@@ -229,12 +307,12 @@ impl Hud {
         {
             c.round(12., 12., 366., 376., DARK, 0.91);
             for (i, line) in HELP.iter().enumerate() {
-                let line = if sim.prompts.gamepad {
+                let line = if c.rc.device() == volta::actions::Device::Gamepad {
                     match i {
-                        5 => "*Right stick* look",
-                        6 => "*fire* shoot   *D-pad left/right* weapons",
+                        5 => "*look* look",
+                        6 => "*fire* shoot   *prev_weapon*/*next_weapon* weapons",
                         8 => "Demolition charges    *fire* plant",
-                        11 => "*D-pad up/down* zoom  *Back* audio  *Start* menu",
+                        11 => "*zoom* zoom  *mute* audio  *pause* menu",
                         _ => line,
                     }
                 } else {
@@ -242,22 +320,12 @@ impl Hud {
                 };
                 let mut x = 25.;
                 for (j, part) in line.split('*').enumerate() {
-                    let part = if j % 2 == 1 {
-                        let p = &sim.prompts;
-                        match part {
-                            "move" => p.movement.label(),
-                            "sprint" => p.sprint.label(),
-                            "jump" => p.jump.label(),
-                            "descend" => p.descend.label(),
-                            "interact" => p.interact.label(),
-                            "detonate" => p.detonate.label(),
-                            "fire" => p.fire.label(),
-                            "crouch" => p.crouch.label(),
-                            _ => part,
-                        }
-                    } else {
-                        part
-                    };
+                    let prompt = (j % 2 == 1).then(|| c.rc.prompt(part));
+                    let part = prompt
+                        .as_ref()
+                        .map(volta::Prompt::label)
+                        .filter(|label| !label.is_empty())
+                        .unwrap_or(part);
                     c.label(
                         x,
                         24. + i as f32 * 19.8,
@@ -275,7 +343,7 @@ impl Hud {
             format!(
                 "{} PLANTED · {}",
                 sim.combat.charges.len(),
-                sim.prompts.detonate.label()
+                c.rc.prompt("detonate").label()
             )
         } else {
             "∞ / ∞".into()
@@ -364,7 +432,8 @@ impl Hud {
     pub fn draw(&self, rc: &mut Draw, sim: &game::Sim, prefs: &Prefs) {
         let paused = !self.played || rc.paused();
         let [w, h] = rc.size().to_array();
-        let scale = (w / 800.).min(h / 580.).clamp(0.45, 1.);
+        let scale =
+            volta::Transform2D::fit(vec2(800., 580.), rect(0., 0., w, h), 0.45..=1.).scale();
         let mut c = Canvas {
             rc,
             font: &Font::shaped(16.),
@@ -439,10 +508,11 @@ impl Hud {
             pad.draw(&mut c, sim, hc);
             return;
         }
-        if !sim.hint.is_empty() && !paused {
+        if !paused && !matches!(sim.hint, game::Hint::None) {
+            let text = hint_text(sim, false, |name| c.rc.prompt(name));
             let hint = c
                 .font
-                .text(&sim.hint)
+                .text(&text)
                 .size(15.)
                 .bold()
                 .fit_width((stats_left - 46.).max(1.))
@@ -490,19 +560,16 @@ impl Hud {
                 5.,
                 rgb(if self.play_hovered { 0xffe5ad } else { GOLD }),
             );
-            c.centered(
-                220.,
-                146.,
-                if sim.prompts.gamepad {
-                    "PRESS START"
-                } else if self.played {
-                    "CLICK TO RESUME"
-                } else {
-                    "CLICK TO PLAY"
-                },
-                14.,
-                0x171c21,
-            );
+            let pad_label;
+            let play = if c.rc.device() == volta::actions::Device::Gamepad {
+                pad_label = format!("PRESS {}", c.rc.prompt("pause").label());
+                &pad_label
+            } else if self.played {
+                "CLICK TO RESUME"
+            } else {
+                "CLICK TO PLAY"
+            };
+            c.centered(220., 146., play, 14., 0x171c21);
             c.label(
                 28.,
                 200.,

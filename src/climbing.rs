@@ -312,68 +312,40 @@ impl Sim {
         None
     }
 
-    pub(super) fn approach_prompt(&mut self) -> String {
+    pub(super) fn approach_prompt(&mut self) -> Hint {
         if self.player.cooldown > 0. || self.input.fire {
-            return String::new();
+            return Hint::None;
         }
         match self.approach() {
             Some(Action::Over(v)) => {
                 self.target = Some(v.landing.point);
-                let jump = self.prompts.jump.label();
-                if v.through {
-                    format!("{jump}  Vault")
-                } else {
-                    format!("{jump}  Pull up")
-                }
+                if v.through { Hint::Vault } else { Hint::PullUp }
             }
             Some(Action::Grab(c)) => {
                 self.target = Some(c.anchor.point);
-                let jump = self.prompts.jump.label();
                 if c.entry == Entry::Jumping {
-                    format!("{jump}  Jump to ledge")
-                } else if self.input.touch {
-                    format!("Sprint to climb · {jump} to grab")
+                    Hint::JumpToLedge
                 } else {
-                    format!(
-                        "{} + forward  Climb    {jump}  Grab",
-                        self.prompts.sprint.label()
-                    )
+                    Hint::Grab
                 }
             }
-            None if self.player.grounded && self.ledge_below().is_some() => {
-                format!("{}  Hang from edge", self.prompts.descend.label())
-            }
-            None => String::new(),
+            None if self.player.grounded && self.ledge_below().is_some() => Hint::Hang,
+            None => Hint::None,
         }
     }
 
-    pub(super) fn climb_prompt(&mut self, climb: Climb) -> String {
+    pub(super) fn climb_prompt(&mut self, climb: Climb) -> Hint {
         if climb.entry == Entry::Jumping {
             self.target = Some(climb.anchor.point);
-            return format!(
-                "{} forward to pull up · Back to drop",
-                self.prompts.movement.label()
-            );
+            return Hint::Jumping;
         }
         if climb.entry == Entry::Attached
             && let Some(v) = self.over(climb, false)
         {
             self.target = Some(v.landing.point);
-            return format!(
-                "{} to pull up · Move sideways to traverse · Back to drop",
-                self.prompts.jump.label()
-            );
+            return Hint::Mantle;
         }
-        let jump = self.prompts.jump.label();
-        if self.input.touch {
-            format!("{jump} to boost · Stick back to drop")
-        } else {
-            format!(
-                "{} climb / traverse   {jump} boost   {} down   Back to drop",
-                self.prompts.movement.label(),
-                self.prompts.descend.label()
-            )
-        }
+        Hint::Climb
     }
 
     fn start_action(&mut self, action: Action) {

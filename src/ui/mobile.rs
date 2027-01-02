@@ -8,7 +8,7 @@ const MUTED: u32 = 0xb8c5cf;
 
 fn mobile_panel(area: Bounds, expanded: bool) -> volta::Transform2D {
     let size = vec2(348., if expanded { 284. } else { 254. });
-    fitted_panel(size, area.inset(10.), 1.12)
+    volta::Transform2D::fit(size, area.inset(10.), 0.2..=1.12)
 }
 
 impl Hud {
@@ -315,11 +315,12 @@ impl Pad {
                 );
             }
 
-            if !sim.hint.is_empty() {
+            if !matches!(sim.hint, game::Hint::None) {
+                let text = hint_text(sim, true, |name| c.rc.prompt_for(name, Device::Touch));
                 let w = layout.size.x;
                 let hint = c
                     .font
-                    .text(&sim.hint)
+                    .text(&text)
                     .size(13.)
                     .fit_width((w - 42.).max(1.))
                     .anchor(volta::Anchor::Center)

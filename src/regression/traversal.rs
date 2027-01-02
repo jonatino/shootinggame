@@ -316,7 +316,11 @@ fn jump_to_an_overhead_slab_is_deliberate_and_forgiving() {
         s.player.prev = s.player.pos;
         s.input = Controls::default();
         s.present(STEP);
-        assert!(s.hint.contains("Jump to ledge"), "{} {distance}", s.hint);
+        assert!(
+            hint(&s).contains("Jump to ledge"),
+            "{} {distance}",
+            hint(&s)
+        );
         s.input.jump = true;
         s.input.forward = 1.;
         for _ in 0..110 {

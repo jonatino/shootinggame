@@ -3,7 +3,6 @@ use crate::combat::Combat;
 use crate::vehicle::Vehicle;
 use crate::*;
 use level::*;
-use volta::{Prompt, actions::Device};
 use voxel::*;
 pub const HZ: u32 = 120;
 pub const STEP: f32 = 1. / HZ as f32;
@@ -38,33 +37,35 @@ impl Controls {
     }
 }
 
-pub struct Prompts {
-    pub gamepad: bool,
-    pub jump: Prompt,
-    pub interact: Prompt,
-    pub descend: Prompt,
-    pub detonate: Prompt,
-    pub crouch: Prompt,
-    pub sprint: Prompt,
-    pub fire: Prompt,
-    pub movement: Prompt,
+pub enum Hint {
+    None,
+    Message(String),
+    OnFoot,
+    ChargeLimit,
+    Drive(usize),
+    Enter(usize),
+    Equip(usize),
+    Heal,
+    Vault,
+    PullUp,
+    JumpToLedge,
+    Grab,
+    Hang,
+    Jumping,
+    Mantle,
+    Climb,
 }
-impl Prompts {
-    pub fn new(device: Device, prompt: impl Fn(&str) -> Prompt) -> Self {
-        let label = |name, caption| prompt(name).touch_label(caption);
-        Self {
-            gamepad: device == Device::Gamepad,
-            jump: label("jump", "JUMP"),
-            interact: label("interact", "USE"),
-            descend: label("descend", "DOWN"),
-            detonate: label("detonate", "BLAST"),
-            crouch: label("crouch", "DOWN"),
-            sprint: label("sprint", "SPRINT"),
-            fire: label("fire", "FIRE"),
-            movement: label("move", "STICK"),
-        }
+impl From<&str> for Hint {
+    fn from(s: &str) -> Self {
+        Self::Message(s.into())
     }
 }
+impl From<String> for Hint {
+    fn from(s: String) -> Self {
+        Self::Message(s)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mode {
     Free,
@@ -164,8 +165,7 @@ pub struct Sim {
     pub combat: Combat,
     pub ticks: u64,
     pub time: f32,
-    pub prompts: Prompts,
-    pub hint: String,
+    pub hint: Hint,
     pub hint_time: f32,
     pub target: Option<Vec3>,
     pub auto_jump: bool,
@@ -181,7 +181,7 @@ pub fn flat(v: Vec3) -> Vec3 {
 }
 
 impl Sim {
-    pub fn new(mut level: Level, seed: u64, prompts: Prompts) -> Self {
+    pub fn new(mut level: Level, seed: u64) -> Self {
         let mut world = World::new(&mut level, seed);
         let vehicles = level.fleet.iter().map(Vehicle::new).collect();
         let mut combat = Combat::new(&level);
@@ -214,8 +214,7 @@ impl Sim {
             combat,
             ticks: 0,
             time: 0.,
-            prompts,
-            hint: String::new(),
+            hint: Hint::None,
             hint_time: 0.,
             target: None,
             auto_jump: true,
@@ -225,7 +224,7 @@ impl Sim {
         sim.present(1. / 60.);
         sim
     }
-    pub fn message(&mut self, s: impl Into<String>) {
+    pub fn message(&mut self, s: impl Into<Hint>) {
         self.hint = s.into();
         self.hint_time = 1.4;
     }
@@ -483,59 +482,24 @@ impl Sim {
             self.hint = self.prompt()
         }
     }
-    fn prompt(&mut self) -> String {
+    fn prompt(&mut self) -> Hint {
         match self.player.mode {
-            Mode::Drive(i) => {
-                let spec = &self.level.fleet[i];
-                if self.input.touch {
-                    let help = if spec.flight {
-                        "Land before exiting"
-                    } else {
-                        "Stick to steer and drive"
-                    };
-                    return format!("{} · {help}", spec.name);
-                }
-                let movement = self.prompts.movement.label();
-                let jump = self.prompts.jump.label();
-                let exit = self.prompts.interact.label();
-                let controls = if spec.flight {
-                    format!(
-                        "{movement} fly / yaw · {jump} rise · {} descend · {exit} exit after landing",
-                        self.prompts.crouch.label()
-                    )
-                } else {
-                    format!("{movement} drive / steer · {jump} brake · {exit} exit")
-                };
-                format!(
-                    "{} · {:.0} km/h · {controls}",
-                    spec.name,
-                    self.vehicles[i].vel.length() * 3.6
-                )
-            }
+            Mode::Drive(i) => Hint::Drive(i),
             Mode::Climb(climb) => self.climb_prompt(climb),
             Mode::Free => {
-                let use_key = self.prompts.interact.label();
                 if let Some(i) = self.nearby_vehicle() {
-                    let spec = &self.level.fleet[i];
-                    return format!(
-                        "{use_key} — {} {}",
-                        if spec.flight { "pilot" } else { "drive" },
-                        spec.name
-                    );
+                    return Hint::Enter(i);
                 }
                 if let Some(i) = self.nearby_pack() {
-                    if let Some(w) = self.combat.packs[i].spec.kind.weapon() {
-                        return format!("{use_key} — equip {}", combat::NAMES[w]);
-                    }
-                    return if self.player.hp >= 100. {
-                        "HEALTH FULL".into()
-                    } else {
-                        format!("{use_key} — restore health")
+                    return match self.combat.packs[i].spec.kind.weapon() {
+                        Some(w) => Hint::Equip(w),
+                        None if self.player.hp >= 100. => "HEALTH FULL".into(),
+                        None => Hint::Heal,
                     };
                 }
                 self.approach_prompt()
             }
-            _ => String::new(),
+            _ => Hint::None,
         }
     }
     // Push the capsule out of solid cells in the horizontal plane. Top and

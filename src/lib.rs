@@ -27,6 +27,7 @@ struct ProxyClimb {
     benchmark: Option<benchmark::Benchmark>,
     sim: Sim,
     hud: Hud,
+    using_pad: bool,
     settings: AutoSave<Prefs>,
 }
 impl ProxyClimb {
@@ -50,20 +51,11 @@ impl ProxyClimb {
         }
         let paused = !self.hud.played || ctx.paused();
         let was_touch = self.hud.touch.is_some();
-        let was_pad = self.sim.prompts.gamepad;
+        let was_pad = self.using_pad;
         self.hud.update_device(ctx);
         let touch_changed = was_touch != self.hud.touch.is_some();
         if touch_changed {
             self.hud.slider.cancel();
-        }
-        if ctx.input.device_changed() || touch_changed {
-            let device = if self.hud.touch.is_some() {
-                volta::actions::Device::Touch
-            } else {
-                ctx.input.device()
-            };
-            self.sim.prompts =
-                game::Prompts::new(device, |name| ctx.input.prompt_for(name, device));
         }
         let touch = if !paused && let Some(pad) = &mut self.hud.touch {
             pad.update(
@@ -76,6 +68,7 @@ impl ProxyClimb {
         };
         let locked = ctx.input.mouse_captured();
         let gamepad = ctx.input.device() == volta::actions::Device::Gamepad;
+        self.using_pad = gamepad && self.hud.touch.is_none();
         let use_mouse = !gamepad && self.hud.touch.is_none();
         let start = ctx.input.pressed("pause");
         if ctx.input.interrupted()
@@ -302,16 +295,13 @@ fn start(setup: &mut Setup) -> Result<ProxyClimb, String> {
     let benchmark = benchmarking();
     #[cfg(not(target_arch = "wasm32"))]
     let now = if benchmark { 41 } else { now };
-    let sim = Sim::new(
-        level::Level::load()?,
-        now,
-        game::Prompts::new(setup.actions.device(), |name| setup.actions.prompt(name)),
-    );
+    let sim = Sim::new(level::Level::load()?, now);
     Ok(ProxyClimb {
         #[cfg(not(target_arch = "wasm32"))]
         benchmark: benchmark.then(benchmark::Benchmark::default),
         sim,
         hud: Hud::default(),
+        using_pad: false,
         settings,
     })
 }
