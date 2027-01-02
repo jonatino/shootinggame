@@ -432,8 +432,7 @@ impl Hud {
     pub fn draw(&self, rc: &mut Draw, sim: &game::Sim, prefs: &Prefs) {
         let paused = !self.played || rc.paused();
         let [w, h] = rc.size().to_array();
-        let scale =
-            volta::Transform2D::fit(vec2(800., 580.), rect(0., 0., w, h), 0.45..=1.).scale();
+        let scale = rc.bounds().fit_scale(vec2(800., 580.), 0.45..=1.);
         let mut c = Canvas {
             rc,
             font: &Font::shaped(16.),
