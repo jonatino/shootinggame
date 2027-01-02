@@ -7,7 +7,6 @@ struct Scene {
     sun: mat4x4f,
     camera: vec4f,
     options: vec4f,
-    feedback: vec4f,
     lights: array<LocalLight,5>,
 }
 struct Object {
@@ -18,8 +17,8 @@ struct Object {
 }
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var<uniform> obj: Object;
-@group(1) @binding(2) var shadows: texture_depth_2d;
-@group(1) @binding(3) var comparison: sampler_comparison;
+@group(2) @binding(0) var shadows: texture_depth_2d;
+@group(2) @binding(1) var comparison: sampler_comparison;
 
 struct Vertex {
     @location(0) p: vec3f,
@@ -66,12 +65,12 @@ fn voxel_hash(p: vec3f) -> f32 {
 fn shade(world:vec3f) -> f32 {
     let projected = scene.sun * vec4f(world,1.);
     let uv = projected.xy * vec2f(0.5,-0.5) + 0.5;
-    if scene.options.x<0.5 || any(uv<vec2f(0.)) || any(uv>vec2f(1.)) || projected.z>1. || projected.z<0. {
+    if any(uv<vec2f(0.)) || any(uv>vec2f(1.)) || projected.z>1. || projected.z<0. {
         return 1.;
     }
     // A 3x3 box of bilinear depth comparisons has four weights per
     // axis [1-f, 1, 1, f]. Fold adjacent taps into the hardware sampler.
-    let texel=scene.options.y;
+    let texel=1./f32(textureDimensions(shadows).x);
     let f=fract(uv/texel-0.5);
     let mid=uv-f*texel;
     let a=2.-f;
@@ -91,6 +90,14 @@ fn glass_specular(n:vec3f,l:vec3f,v:vec3f) -> vec3f {
     return fresnel * 11.5 * pow(max(0.,dot(n,half_dir)),90.);
 }
 @fragment fn fs_main(in: Output) -> @location(0) vec4f {
+    var visibility=1.;
+    if obj.flags.y<0.5 { visibility=shade(in.world); }
+    return color(in,visibility);
+}
+@fragment fn fs_unshadowed(in: Output) -> @location(0) vec4f {
+    return color(in,1.);
+}
+fn color(in: Output, visibility: f32) -> vec4f {
     let sky=vec3f(143.,184.,216.)/255.;
     var col=in.rgb;
     var alpha=in.opacity;
@@ -103,7 +110,7 @@ fn glass_specular(n:vec3f,l:vec3f,v:vec3f) -> vec3f {
     if obj.flags.y<0.5 {
         let glass=obj.flags.x>0.5 && alpha>0.3 && alpha<1.;
         if glass && dot(n,eye)<0. { n=-n; }
-        let sun=vec3f(255.,242.,216.)*(1.15/255.)*shade(in.world)*max(0.,dot(n,light));
+        let sun=vec3f(255.,242.,216.)*(1.15/255.)*visibility*max(0.,dot(n,light));
         let ambient=mix(vec3f(107.,91.,69.),vec3f(207.,232.,255.),0.5+0.5*n.y)*(0.85/255.);
         var diffuse=ambient+sun;
         var spec=vec3f(0.);
@@ -132,12 +139,12 @@ fn glass_specular(n:vec3f,l:vec3f,v:vec3f) -> vec3f {
     col=mix(col,sky,smoothstep(90.,260.,1./in.position.w));
     // The hit flash is circular. The low-health pulse is elliptical and
     // follows the viewport aspect ratio, including on wide displays.
-    if scene.options.z>0. || scene.feedback.x>0. {
+    if scene.options.z>0. || scene.options.x>0. {
         let half_size=vec2f(scene.options.w,1.)*0.5;
         let delta=in.position.xy/scene.camera.w-half_size;
         let health=clamp((length(delta/half_size)*0.70710678-0.55)/0.45,0.,1.);
         let hit=clamp((length(delta)/length(half_size)-0.6)/0.4,0.,1.);
-        col=mix(col,vec3f(180.,20.,20.)/255.,health*scene.feedback.x*0.55);
+        col=mix(col,vec3f(180.,20.,20.)/255.,health*scene.options.x*0.55);
         col=mix(col,vec3f(255.,40.,40.)/255.,hit*scene.options.z*0.35);
     }
     return vec4f(col,alpha);

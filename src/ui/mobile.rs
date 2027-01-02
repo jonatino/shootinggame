@@ -71,7 +71,7 @@ impl Hud {
             if input.clicked(settings) {
                 self.expanded = true;
             } else if input.clicked(sound) {
-                self.sound = !self.sound;
+                prefs.edit().sound ^= true;
             }
         }
         false
@@ -121,9 +121,9 @@ impl Hud {
                 c.centered(
                     254.,
                     204.,
-                    if self.sound { "SOUND ON" } else { "SOUND OFF" },
+                    if prefs.sound { "SOUND ON" } else { "SOUND OFF" },
                     14.,
-                    if self.sound { GOLD } else { PALE },
+                    if prefs.sound { GOLD } else { PALE },
                 );
                 return;
             }
@@ -144,7 +144,7 @@ impl Hud {
                 ("Invert vertical look", toggle(prefs.invert_y)),
                 ("Hold to repeat jumps", toggle(prefs.auto_jump)),
                 ("Camera motion", prefs.motion_label()),
-                ("Graphics", prefs.quality_label()),
+                ("Graphics", prefs.quality.label()),
             ]
             .iter()
             .enumerate()

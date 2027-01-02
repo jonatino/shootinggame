@@ -154,7 +154,7 @@ impl Pad {
         };
         // Keep the floating pad clear of the fire button on narrow screens.
         let center = f
-            .start
+            .origin
             .clamp(Vec2::splat(60.), self.layout.size - vec2(214., 60.));
         let mut offset = f.offset();
         // A slight downward drift during a sideways traverse would drop the climber.

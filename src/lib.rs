@@ -19,7 +19,7 @@ mod vehicle;
 mod voxel;
 
 use game::{Controls, Sim};
-use ui::{Hud, Prefs};
+use ui::{Hud, Prefs, Quality};
 use volta::{AutoSave, Context, Game, Key, SavePass, Setup, Stage};
 
 struct ProxyClimb {
@@ -103,7 +103,7 @@ impl ProxyClimb {
         }
         let input = &*ctx.input;
         if input.pressed("mute") {
-            self.hud.sound = !self.hud.sound
+            self.settings.edit().sound ^= true;
         }
         for (i, k) in [
             Key::Key1,
@@ -158,12 +158,12 @@ impl ProxyClimb {
         };
         true
     }
-    fn quality(&self) -> u8 {
+    fn quality(&self) -> Quality {
         #[cfg(not(target_arch = "wasm32"))]
         if self.benchmark.is_some() {
-            return 0;
+            return Quality::High;
         }
-        self.settings.quality()
+        self.settings.quality
     }
 }
 impl volta::Renderer<ProxyClimb> for render::Renderer {
@@ -172,13 +172,7 @@ impl volta::Renderer<ProxyClimb> for render::Renderer {
     }
     fn draw(&mut self, game: &ProxyClimb, draw: &mut volta::Draw) {
         draw.clear(volta::rgb(0x8fb8d8));
-        if self.quality != game.quality() {
-            match Self::new(draw, &game.sim.level, game.quality()) {
-                Ok(renderer) => *self = renderer,
-                Err(error) => eprintln!("Could not change graphics quality: {error}"),
-            }
-        }
-        self.draw(draw, &game.sim);
+        self.draw(draw, &game.sim, game.quality());
     }
 }
 impl Stage for ProxyClimb {
@@ -190,7 +184,7 @@ impl Stage for ProxyClimb {
     }
     fn update(&mut self, ctx: &mut Context<'_>) {
         let playing = self.controls(ctx);
-        ctx.audio.mute(!self.hud.sound);
+        ctx.audio.mute(!self.settings.sound);
         if !playing || ctx.delta() <= 0. {
             return;
         }

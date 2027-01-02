@@ -28,6 +28,24 @@ const HELP: &[&str] = &[
     "south of spawn",
     "goal: blow everything up",
 ];
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Quality {
+    Balanced,
+    Performance,
+    #[serde(other)]
+    High,
+}
+impl Quality {
+    fn label(self) -> &'static str {
+        match self {
+            Self::High => "High",
+            Self::Balanced => "Balanced",
+            Self::Performance => "Performance",
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Prefs {
@@ -35,7 +53,8 @@ pub struct Prefs {
     pub invert_y: bool,
     pub camera_motion: f32,
     pub auto_jump: bool,
-    pub quality: String,
+    pub quality: Quality,
+    pub sound: bool,
 }
 impl Default for Prefs {
     fn default() -> Self {
@@ -45,28 +64,18 @@ impl Default for Prefs {
             camera_motion: 1.,
             auto_jump: true,
             quality: if volta::Platform.prefers_touch() {
-                "balanced"
+                Quality::Balanced
             } else {
-                "high"
-            }
-            .into(),
+                Quality::High
+            },
+            sound: false,
         }
     }
 }
 impl Prefs {
-    pub fn quality(&self) -> u8 {
-        match self.quality.as_str() {
-            "balanced" => 1,
-            "performance" => 2,
-            _ => 0,
-        }
-    }
     pub fn normalize(&mut self) {
         self.sensitivity = self.sensitivity.clamp(0.25, 2.5);
         self.camera_motion = self.camera_motion.clamp(0., 1.);
-        if self.quality() == 0 {
-            self.quality = "high".into()
-        }
     }
 
     fn motion_label(&self) -> &'static str {
@@ -77,9 +86,6 @@ impl Prefs {
         } else {
             "Off"
         }
-    }
-    fn quality_label(&self) -> &'static str {
-        ["High", "Balanced", "Performance"][self.quality() as usize]
     }
 }
 
@@ -114,12 +120,11 @@ impl Setting {
                 };
             }
             Self::Graphics => {
-                prefs.quality = match prefs.quality() {
-                    0 => "balanced",
-                    1 => "performance",
-                    _ => "high",
-                }
-                .into();
+                prefs.quality = match prefs.quality {
+                    Quality::High => Quality::Balanced,
+                    Quality::Balanced => Quality::Performance,
+                    Quality::Performance => Quality::High,
+                };
             }
         }
     }
@@ -128,7 +133,6 @@ impl Setting {
 pub struct Hud {
     pub expanded: bool,
     pub played: bool,
-    pub sound: bool,
     play_hovered: bool,
     pub slider: volta::Drag,
     pub touch: Option<touch::Pad>,
@@ -323,7 +327,7 @@ impl Hud {
         }
         false
     }
-    fn desktop_stats(&self, c: &mut Canvas, sim: &Sim, hc: u32, size: Vec2) {
+    fn desktop_stats(&self, c: &mut Canvas, sim: &Sim, hc: u32, size: Vec2, sound: bool) {
         let [width, height] = size.to_array();
         let hp = sim.player.hp;
         {
@@ -385,7 +389,7 @@ impl Hud {
         );
         c.box_at(x + 13., 63., box_width - 26., 6., 0x333333, 1.);
         c.box_at(x + 13., 63., (box_width - 26.) * hp / 100., 6., hc, 1.);
-        let audio = if self.sound { "AUDIO ON" } else { "AUDIO OFF" };
+        let audio = if sound { "AUDIO ON" } else { "AUDIO OFF" };
         c.text(width - 25., 71., audio, 12., PALE, volta::Anchor::TopRight);
         let bodies = sim.world.bodies.iter().filter(|b| !b.grid.fixed).count();
         let debris = sim
@@ -487,7 +491,7 @@ impl Hud {
         } else {
             let size = c.rc.size() / scale;
             c.transformed(volta::Transform2D::new(Vec2::ZERO, scale), |c| {
-                self.desktop_stats(c, sim, hc, size)
+                self.desktop_stats(c, sim, hc, size, prefs.sound)
             });
         }
         let stats_left = w - 226. * scale;
@@ -637,7 +641,7 @@ impl Hud {
                 }
                 for (label, y, option) in [
                     ("Camera motion", 355., prefs.motion_label()),
-                    ("Graphics", 395., prefs.quality_label()),
+                    ("Graphics", 395., prefs.quality.label()),
                 ] {
                     c.label(28., y, label, 12., PALE);
                     c.round(270., y - 5., 142., 27., 0x202a34, 1.);

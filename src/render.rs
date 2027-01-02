@@ -67,7 +67,6 @@ pub struct Renderer {
     composite: volta::Shader,
     depth: mesh::Depth,
 
-    pub(super) quality: u8,
     pass: mesh::MeshPass,
     material: w::BindGroup,
     shapes: Vec<GeometryBuffers>,
@@ -81,9 +80,9 @@ pub struct Renderer {
     belt_phase: FxHashMap<usize, [f32; 2]>,
 }
 // Two matrices, camera, options, one muzzle and four local lights.
-const FRAME_FLOATS: usize = 44 + 5 * 8;
+const FRAME_FLOATS: usize = 40 + 5 * 8;
 fn point_lights(sim: &Sim, frame: &mut [f32; FRAME_FLOATS]) {
-    let mut lights = frame[44..].as_chunks_mut::<8>().0.iter_mut();
+    let mut lights = frame[40..].as_chunks_mut::<8>().0.iter_mut();
     let write = |slot: &mut [f32], pos: Vec3, reach: f32, rgb: Vec3, peak: f32| {
         slot[..4].copy_from_slice(&pos.extend(reach).to_array());
         slot[4..].copy_from_slice(&rgb.extend(peak).to_array());
@@ -156,25 +155,34 @@ fn point_lights(sim: &Sim, frame: &mut [f32; FRAME_FLOATS]) {
         );
     }
 }
-const SHADOW: [u32; 3] = [2048, 1024, 1];
 fn node_key(node: &Node) -> usize {
     std::ptr::from_ref(node).addr()
 }
 fn transform(pos: Vec3, q: Quat, size: Vec3) -> Mat4 {
     Mat4::from_scale_rotation_translation(size, q, pos)
 }
-fn render_scale(rc: &volta::Draw, quality: u8) -> f32 {
-    rc.dpi().min(match quality {
-        0 => 2.,
-        1 => 1.5,
-        _ => 1.,
-    })
+impl Quality {
+    fn shadow_size(self) -> Option<u32> {
+        match self {
+            Self::High => Some(2048),
+            Self::Balanced => Some(1024),
+            Self::Performance => None,
+        }
+    }
+
+    fn render_scale(self, draw: &volta::Draw) -> f32 {
+        draw.dpi().min(match self {
+            Self::High => 2.,
+            Self::Balanced => 1.5,
+            Self::Performance => 1.,
+        })
+    }
 }
 impl Renderer {
-    pub fn new(draw: &mut volta::Draw, level: &Level, quality: u8) -> Result<Self, String> {
+    pub fn new(draw: &mut volta::Draw, level: &Level, quality: Quality) -> Result<Self, String> {
         let composite =
             draw.shader_named("src/composite.wgsl", include_str!("composite.wgsl"), &[]);
-        let mut output = RenderTarget::scaled(render_scale(draw, quality));
+        let mut output = RenderTarget::scaled(quality.render_scale(draw));
         let gpu = output
             .prepare(draw)
             .ok_or("Volta mesh device unavailable")?;
@@ -184,7 +192,7 @@ impl Renderer {
             gpu.surface.texture().format(),
             include_str!("city.wgsl"),
             (FRAME_FLOATS * 4) as u64,
-            SHADOW[quality as usize],
+            quality.shadow_size(),
         );
         let material = pass.material(&mesh::attachment(
             device,
@@ -247,8 +255,6 @@ impl Renderer {
             output,
             composite,
             depth: mesh::Depth::default(),
-
-            quality,
             pass,
             material,
             shapes,
@@ -299,9 +305,11 @@ impl Renderer {
             }
         }
     }
-    pub fn draw(&mut self, draw: &mut volta::Draw, sim: &Sim) {
+    pub fn draw(&mut self, draw: &mut volta::Draw, sim: &Sim, quality: Quality) {
         let alpha = draw.interpolation();
-        self.output.set_scale(render_scale(draw, self.quality));
+        let shadow_size = quality.shadow_size();
+        self.pass.set_shadow_size(shadow_size);
+        self.output.set_scale(quality.render_scale(draw));
         let Some(gpu) = self.output.prepare(draw) else {
             return;
         };
@@ -336,18 +344,11 @@ impl Renderer {
         frame[..16].copy_from_slice(&view.to_cols_array());
         frame[16..32].copy_from_slice(&sun.to_cols_array());
         if sim.player.hp < 30. {
-            frame[40] = 0.75 - 0.2 * (sim.time * std::f32::consts::TAU / 0.9).cos();
+            frame[36] = 0.75 - 0.2 * (sim.time * std::f32::consts::TAU / 0.9).cos();
         }
-        frame[32..40].copy_from_slice(&[
-            eye.x,
-            eye.y,
-            eye.z,
-            h as f32,
-            (self.quality < 2) as u8 as f32,
-            1. / SHADOW[self.quality as usize] as f32,
-            (sim.player.hurt * 4.).max(0.),
-            aspect,
-        ]);
+        frame[32..36].copy_from_slice(&[eye.x, eye.y, eye.z, h as f32]);
+        frame[38] = (sim.player.hurt * 4.).max(0.);
+        frame[39] = aspect;
         point_lights(sim, &mut frame);
         let mut draws = vec![];
         let mut scene = Scene {
@@ -356,7 +357,6 @@ impl Renderer {
             identity: &self.identity,
             instances: &self.instances,
             draws: &mut draws,
-            shadows: self.quality < 2,
         };
         scene.shape(
             s.ball,
@@ -646,13 +646,21 @@ impl Renderer {
         });
         let depth = self.depth.prepare(&gpu);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let fragment = if shadow_size.is_some() {
+            "fs_main"
+        } else {
+            "fs_unshadowed"
+        };
         self.pass.render(
             gpu.queue,
             &mut encoder,
             gpu.surface.view(),
             depth,
             &frame,
-            draws,
+            draws.into_iter().map(|draw| mesh::Batch {
+                fragment,
+                ..draw.into()
+            }),
         );
         gpu.queue.submit([encoder.finish()]);
         draw.with_shader(self.composite, |draw| self.output.present(draw));
@@ -664,7 +672,6 @@ struct Scene<'a, 'b> {
     instances: &'a FxHashMap<usize, w::Buffer>,
     material: &'a w::BindGroup,
     draws: &'b mut Vec<mesh::Draw<'a>>,
-    shadows: bool,
 }
 impl<'a> Scene<'a, '_> {
     fn push(
@@ -689,7 +696,7 @@ impl<'a> Scene<'a, '_> {
             object,
             material: self.material,
             transparent: tint.w < 1.,
-            passes: if self.shadows && flags[1] == 0. && tint.w >= 1. {
+            passes: if flags[1] == 0. && tint.w >= 1. {
                 mesh::MeshPasses::Both
             } else {
                 mesh::MeshPasses::Camera
