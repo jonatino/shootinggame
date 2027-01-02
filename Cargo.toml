@@ -2,8 +2,8 @@
 resolver = "3"
 
 [workspace.dependencies]
-volta = { git = "https://github.com/VoltaSoftware/volta-engine", rev = "b7bc6de51856b699edea8bb03dde567fcfc39bed" }
-volta-sdl = { git = "https://github.com/VoltaSoftware/volta-engine", rev = "b7bc6de51856b699edea8bb03dde567fcfc39bed" }
+volta = { git = "https://github.com/VoltaSoftware/volta-engine", rev = "ea7e4e9b245ea29786da5e164c6c6691e4d5c872" }
+volta-sdl = { git = "https://github.com/VoltaSoftware/volta-engine", rev = "ea7e4e9b245ea29786da5e164c6c6691e4d5c872" }
 
 [package]
 name = "proxy-climb"
@@ -43,11 +43,6 @@ web-sys = { version = "0.3", features = ["Document", "Window", "MouseEvent", "El
 [profile.dev]
 opt-level = 2
 debug = 1
-
-[patch.crates-io]
-wgpu = { git = "https://github.com/LegendsOfTaria/wgpu", rev = "cee5ea7b3dcd3dd68a090aedbd74d71d1185f411" }
-naga = { git = "https://github.com/LegendsOfTaria/wgpu", rev = "cee5ea7b3dcd3dd68a090aedbd74d71d1185f411" }
-naga-types = { git = "https://github.com/LegendsOfTaria/wgpu", rev = "cee5ea7b3dcd3dd68a090aedbd74d71d1185f411" }
 
 [profile.release]
 lto = "thin"

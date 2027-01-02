@@ -149,18 +149,18 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "bit-set"
-version = "0.10.0"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09ec2f926cc3060f09db9ebc5b52823d85268d24bb917e472c0c4bea35780a7d"
+checksum = "56d87354e4229f54a44f7bf2435906a4656dba36026ab6eaca629a2c436a691c"
 dependencies = [
  "bit-vec",
 ]
 
 [[package]]
 name = "bit-vec"
-version = "0.9.1"
+version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b71798fca2c1fe1086445a7258a4bc81e6e49dcd24c8d0dd9a1e57395b603f51"
+checksum = "72503af1e72be411d74ca45cd6b309878fcb35354e252fc2a3a8bda3a97082a0"
 
 [[package]]
 name = "bitflags"
@@ -300,6 +300,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "concurrent-queue"
+version = "2.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ca0197aee26d1ae37445ee532fefce43251d24cc7c166799f4d46817f1d3973"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
 name = "console_error_panic_hook"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -369,6 +378,12 @@ checksum = "9481c1c90cbf2ac953f07c8d4a58aa3945c425b7185c9154d67a65e4230da511"
 dependencies = [
  "cfg-if",
 ]
+
+[[package]]
+name = "crossbeam-utils"
+version = "0.8.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
 name = "crunchy"
@@ -662,9 +677,9 @@ dependencies = [
 
 [[package]]
 name = "glow"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29038e1c483364cc6bb3cf78feee1816002e127c331a1eec55a4d202b9e1adb5"
+checksum = "263218b0ba2b0715c3370fb04674f5f8aa331594b521c94ff0a8e4a8472d1386"
 dependencies = [
  "js-sys",
  "slotmap",
@@ -996,6 +1011,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b0d28e293f2b8c9d2b2d1c0193bd3c1cbdc0d2cf396888dc01162f7cf9d6c3f3"
 
 [[package]]
+name = "macro_rules_attribute"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b3ae8f6d608c795738406608304d30a2dfbdc8e58e44f7ba43236da5208ded3c"
+dependencies = [
+ "macro_rules_attribute-proc_macro",
+ "pastey",
+]
+
+[[package]]
+name = "macro_rules_attribute-proc_macro"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
+
+[[package]]
 name = "memchr"
 version = "2.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1032,8 +1063,8 @@ dependencies = [
 
 [[package]]
 name = "naga"
-version = "30.0.1"
-source = "git+https://github.com/LegendsOfTaria/wgpu?rev=cee5ea7b3dcd3dd68a090aedbd74d71d1185f411#cee5ea7b3dcd3dd68a090aedbd74d71d1185f411"
+version = "31.0.1"
+source = "git+https://github.com/LegendsOfTaria/wgpu?rev=82384687088615ab7a6876573262d0ebd409113f#82384687088615ab7a6876573262d0ebd409113f"
 dependencies = [
  "arrayvec",
  "bit-set",
@@ -1057,13 +1088,13 @@ dependencies = [
 
 [[package]]
 name = "naga-types"
-version = "30.0.1"
-source = "git+https://github.com/LegendsOfTaria/wgpu?rev=cee5ea7b3dcd3dd68a090aedbd74d71d1185f411#cee5ea7b3dcd3dd68a090aedbd74d71d1185f411"
+version = "31.0.1"
+source = "git+https://github.com/LegendsOfTaria/wgpu?rev=82384687088615ab7a6876573262d0ebd409113f#82384687088615ab7a6876573262d0ebd409113f"
 dependencies = [
+ "bytemuck",
  "hashbrown 0.17.1",
  "indexmap",
  "rustc-hash 1.1.0",
- "thiserror",
 ]
 
 [[package]]
@@ -1275,6 +1306,12 @@ dependencies = [
  "smallvec",
  "windows-link",
 ]
+
+[[package]]
+name = "pastey"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 
 [[package]]
 name = "percent-encoding"
@@ -1934,7 +1971,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "volta"
 version = "0.1.0"
-source = "git+https://github.com/VoltaSoftware/volta-engine?rev=b7bc6de51856b699edea8bb03dde567fcfc39bed#b7bc6de51856b699edea8bb03dde567fcfc39bed"
+source = "git+https://github.com/VoltaSoftware/volta-engine?rev=ea7e4e9b245ea29786da5e164c6c6691e4d5c872#ea7e4e9b245ea29786da5e164c6c6691e4d5c872"
 dependencies = [
  "arboard",
  "arc-swap",
@@ -1975,7 +2012,7 @@ dependencies = [
 [[package]]
 name = "volta-core"
 version = "0.1.0"
-source = "git+https://github.com/VoltaSoftware/volta-engine?rev=b7bc6de51856b699edea8bb03dde567fcfc39bed#b7bc6de51856b699edea8bb03dde567fcfc39bed"
+source = "git+https://github.com/VoltaSoftware/volta-engine?rev=ea7e4e9b245ea29786da5e164c6c6691e4d5c872#ea7e4e9b245ea29786da5e164c6c6691e4d5c872"
 dependencies = [
  "glam",
  "num-format",
@@ -1990,7 +2027,7 @@ dependencies = [
 [[package]]
 name = "volta-platform"
 version = "0.1.0"
-source = "git+https://github.com/VoltaSoftware/volta-engine?rev=b7bc6de51856b699edea8bb03dde567fcfc39bed#b7bc6de51856b699edea8bb03dde567fcfc39bed"
+source = "git+https://github.com/VoltaSoftware/volta-engine?rev=ea7e4e9b245ea29786da5e164c6c6691e4d5c872#ea7e4e9b245ea29786da5e164c6c6691e4d5c872"
 dependencies = [
  "android_logger",
  "console_error_panic_hook",
@@ -2015,7 +2052,7 @@ dependencies = [
 [[package]]
 name = "volta-render"
 version = "0.1.0"
-source = "git+https://github.com/VoltaSoftware/volta-engine?rev=b7bc6de51856b699edea8bb03dde567fcfc39bed#b7bc6de51856b699edea8bb03dde567fcfc39bed"
+source = "git+https://github.com/VoltaSoftware/volta-engine?rev=ea7e4e9b245ea29786da5e164c6c6691e4d5c872#ea7e4e9b245ea29786da5e164c6c6691e4d5c872"
 dependencies = [
  "bytemuck",
  "image",
@@ -2030,7 +2067,7 @@ dependencies = [
 [[package]]
 name = "volta-sdl"
 version = "0.1.0"
-source = "git+https://github.com/VoltaSoftware/volta-engine?rev=b7bc6de51856b699edea8bb03dde567fcfc39bed#b7bc6de51856b699edea8bb03dde567fcfc39bed"
+source = "git+https://github.com/VoltaSoftware/volta-engine?rev=ea7e4e9b245ea29786da5e164c6c6691e4d5c872#ea7e4e9b245ea29786da5e164c6c6691e4d5c872"
 dependencies = [
  "cmake",
  "rpkg-config",
@@ -2043,7 +2080,7 @@ dependencies = [
 [[package]]
 name = "volta-types"
 version = "0.1.0"
-source = "git+https://github.com/VoltaSoftware/volta-engine?rev=b7bc6de51856b699edea8bb03dde567fcfc39bed#b7bc6de51856b699edea8bb03dde567fcfc39bed"
+source = "git+https://github.com/VoltaSoftware/volta-engine?rev=ea7e4e9b245ea29786da5e164c6c6691e4d5c872#ea7e4e9b245ea29786da5e164c6c6691e4d5c872"
 dependencies = [
  "serde",
 ]
@@ -2218,20 +2255,20 @@ dependencies = [
 
 [[package]]
 name = "wgpu"
-version = "30.0.1"
-source = "git+https://github.com/LegendsOfTaria/wgpu?rev=cee5ea7b3dcd3dd68a090aedbd74d71d1185f411#cee5ea7b3dcd3dd68a090aedbd74d71d1185f411"
+version = "31.0.1"
+source = "git+https://github.com/LegendsOfTaria/wgpu?rev=82384687088615ab7a6876573262d0ebd409113f#82384687088615ab7a6876573262d0ebd409113f"
 dependencies = [
  "arrayvec",
  "bitflags",
  "bytemuck",
  "cfg-if",
  "cfg_aliases",
+ "concurrent-queue",
  "document-features",
  "hashbrown 0.17.1",
  "js-sys",
  "log",
  "naga",
- "portable-atomic",
  "profiling",
  "raw-window-handle",
  "smallvec",
@@ -2241,13 +2278,14 @@ dependencies = [
  "web-sys",
  "wgpu-core",
  "wgpu-hal",
+ "wgpu-sync",
  "wgpu-types",
 ]
 
 [[package]]
 name = "wgpu-core"
-version = "30.0.1"
-source = "git+https://github.com/LegendsOfTaria/wgpu?rev=cee5ea7b3dcd3dd68a090aedbd74d71d1185f411#cee5ea7b3dcd3dd68a090aedbd74d71d1185f411"
+version = "31.0.1"
+source = "git+https://github.com/LegendsOfTaria/wgpu?rev=82384687088615ab7a6876573262d0ebd409113f#82384687088615ab7a6876573262d0ebd409113f"
 dependencies = [
  "arrayvec",
  "bit-set",
@@ -2261,59 +2299,68 @@ dependencies = [
  "log",
  "naga",
  "naga-types",
- "once_cell",
- "parking_lot",
- "portable-atomic",
+ "num-traits",
  "profiling",
  "raw-window-handle",
  "rustc-hash 1.1.0",
+ "scopeguard",
  "smallvec",
  "thiserror",
  "wgpu-core-deps-apple",
  "wgpu-core-deps-emscripten",
+ "wgpu-core-deps-linux-android-bsd",
  "wgpu-core-deps-wasm",
- "wgpu-core-deps-windows-linux-android",
+ "wgpu-core-deps-windows",
  "wgpu-hal",
  "wgpu-naga-bridge",
+ "wgpu-sync",
  "wgpu-types",
 ]
 
 [[package]]
 name = "wgpu-core-deps-apple"
-version = "30.0.1"
-source = "git+https://github.com/LegendsOfTaria/wgpu?rev=cee5ea7b3dcd3dd68a090aedbd74d71d1185f411#cee5ea7b3dcd3dd68a090aedbd74d71d1185f411"
+version = "31.0.1"
+source = "git+https://github.com/LegendsOfTaria/wgpu?rev=82384687088615ab7a6876573262d0ebd409113f#82384687088615ab7a6876573262d0ebd409113f"
 dependencies = [
  "wgpu-hal",
 ]
 
 [[package]]
 name = "wgpu-core-deps-emscripten"
-version = "30.0.1"
-source = "git+https://github.com/LegendsOfTaria/wgpu?rev=cee5ea7b3dcd3dd68a090aedbd74d71d1185f411#cee5ea7b3dcd3dd68a090aedbd74d71d1185f411"
+version = "31.0.1"
+source = "git+https://github.com/LegendsOfTaria/wgpu?rev=82384687088615ab7a6876573262d0ebd409113f#82384687088615ab7a6876573262d0ebd409113f"
+dependencies = [
+ "wgpu-hal",
+]
+
+[[package]]
+name = "wgpu-core-deps-linux-android-bsd"
+version = "31.0.1"
+source = "git+https://github.com/LegendsOfTaria/wgpu?rev=82384687088615ab7a6876573262d0ebd409113f#82384687088615ab7a6876573262d0ebd409113f"
 dependencies = [
  "wgpu-hal",
 ]
 
 [[package]]
 name = "wgpu-core-deps-wasm"
-version = "30.0.1"
-source = "git+https://github.com/LegendsOfTaria/wgpu?rev=cee5ea7b3dcd3dd68a090aedbd74d71d1185f411#cee5ea7b3dcd3dd68a090aedbd74d71d1185f411"
+version = "31.0.1"
+source = "git+https://github.com/LegendsOfTaria/wgpu?rev=82384687088615ab7a6876573262d0ebd409113f#82384687088615ab7a6876573262d0ebd409113f"
 dependencies = [
  "wgpu-hal",
 ]
 
 [[package]]
-name = "wgpu-core-deps-windows-linux-android"
-version = "30.0.1"
-source = "git+https://github.com/LegendsOfTaria/wgpu?rev=cee5ea7b3dcd3dd68a090aedbd74d71d1185f411#cee5ea7b3dcd3dd68a090aedbd74d71d1185f411"
+name = "wgpu-core-deps-windows"
+version = "31.0.1"
+source = "git+https://github.com/LegendsOfTaria/wgpu?rev=82384687088615ab7a6876573262d0ebd409113f#82384687088615ab7a6876573262d0ebd409113f"
 dependencies = [
  "wgpu-hal",
 ]
 
 [[package]]
 name = "wgpu-hal"
-version = "30.0.1"
-source = "git+https://github.com/LegendsOfTaria/wgpu?rev=cee5ea7b3dcd3dd68a090aedbd74d71d1185f411#cee5ea7b3dcd3dd68a090aedbd74d71d1185f411"
+version = "31.0.1"
+source = "git+https://github.com/LegendsOfTaria/wgpu?rev=82384687088615ab7a6876573262d0ebd409113f#82384687088615ab7a6876573262d0ebd409113f"
 dependencies = [
  "android_system_properties",
  "arrayvec",
@@ -2342,16 +2389,13 @@ dependencies = [
  "objc2-foundation",
  "objc2-metal",
  "objc2-quartz-core",
- "once_cell",
  "ordered-float",
- "parking_lot",
- "portable-atomic",
- "portable-atomic-util",
  "profiling",
  "range-alloc",
  "raw-window-handle",
  "raw-window-metal",
  "renderdoc-sys",
+ "scopeguard",
  "smallvec",
  "static_assertions",
  "thiserror",
@@ -2359,6 +2403,7 @@ dependencies = [
  "wayland-sys",
  "web-sys",
  "wgpu-naga-bridge",
+ "wgpu-sync",
  "wgpu-types",
  "windows",
  "windows-core",
@@ -2367,22 +2412,36 @@ dependencies = [
 
 [[package]]
 name = "wgpu-naga-bridge"
-version = "30.0.1"
-source = "git+https://github.com/LegendsOfTaria/wgpu?rev=cee5ea7b3dcd3dd68a090aedbd74d71d1185f411#cee5ea7b3dcd3dd68a090aedbd74d71d1185f411"
+version = "31.0.1"
+source = "git+https://github.com/LegendsOfTaria/wgpu?rev=82384687088615ab7a6876573262d0ebd409113f#82384687088615ab7a6876573262d0ebd409113f"
 dependencies = [
  "naga",
  "wgpu-types",
 ]
 
 [[package]]
+name = "wgpu-sync"
+version = "31.0.1"
+source = "git+https://github.com/LegendsOfTaria/wgpu?rev=82384687088615ab7a6876573262d0ebd409113f#82384687088615ab7a6876573262d0ebd409113f"
+dependencies = [
+ "cfg-if",
+ "lock_api",
+ "once_cell",
+ "parking_lot",
+ "portable-atomic",
+ "portable-atomic-util",
+]
+
+[[package]]
 name = "wgpu-types"
-version = "30.0.1"
-source = "git+https://github.com/LegendsOfTaria/wgpu?rev=cee5ea7b3dcd3dd68a090aedbd74d71d1185f411#cee5ea7b3dcd3dd68a090aedbd74d71d1185f411"
+version = "31.0.1"
+source = "git+https://github.com/LegendsOfTaria/wgpu?rev=82384687088615ab7a6876573262d0ebd409113f#82384687088615ab7a6876573262d0ebd409113f"
 dependencies = [
  "bitflags",
  "bytemuck",
  "js-sys",
  "log",
+ "macro_rules_attribute",
  "naga-types",
  "raw-window-handle",
  "static_assertions",

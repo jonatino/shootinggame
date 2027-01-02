@@ -381,7 +381,7 @@ mod tests {
             Seat::Aircraft,
             false,
         );
-        a.clear_touches();
+        a.consume_all();
         assert!(!a.down("jump") && !a.down("crouch"));
     }
 
