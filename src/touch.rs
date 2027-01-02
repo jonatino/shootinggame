@@ -116,12 +116,6 @@ impl Layout {
     }
 }
 
-struct Finger {
-    action: Action,
-    start: Vec2,
-    position: Vec2,
-}
-
 #[derive(Default)]
 pub struct Frame {
     pub look: Vec2,
@@ -132,7 +126,7 @@ pub struct Frame {
 
 pub struct Pad {
     pub layout: Layout,
-    fingers: TouchTracker<Finger>,
+    fingers: TouchTracker<Action>,
     gesture: ZoomGesture,
 }
 
@@ -151,18 +145,18 @@ impl Pad {
     }
 
     pub fn held(&self, action: Action) -> bool {
-        self.fingers.values().any(|f| f.action == action)
+        self.fingers.iter().any(|f| f.target == action)
     }
 
     pub fn stick(&self) -> (Vec2, Vec2) {
-        let Some(f) = self.fingers.values().find(|f| f.action == Action::Move) else {
+        let Some(f) = self.fingers.iter().find(|f| f.target == Action::Move) else {
             return (self.layout.stick, Vec2::ZERO);
         };
         // Keep the floating pad clear of the fire button on narrow screens.
         let center = f
             .start
             .clamp(Vec2::splat(60.), self.layout.size - vec2(214., 60.));
-        let mut offset = f.position - f.start;
+        let mut offset = f.offset();
         // A slight downward drift during a sideways traverse would drop the climber.
         if offset.y.abs() < offset.x.abs() * 0.22 {
             offset.y = 0.;
@@ -205,33 +199,20 @@ impl Pad {
                         }
                     }
                 }
-                self.fingers.insert(
-                    t.id,
-                    Finger {
-                        action,
-                        start: p,
-                        position: p,
-                    },
-                );
-            } else {
-                self.fingers.track(t.id, t.phase, |finger| {
-                    if t.phase != TouchPhase::Cancelled {
-                        let delta = p - finger.position;
-                        match finger.action {
-                            Look => pan += delta,
-                            Fire => frame.look += delta,
-                            _ => {}
-                        }
-                        finger.position = p;
-                    }
-                });
+                self.fingers.capture(t, action);
+            } else if let Some(finger) = self.fingers.update(t) {
+                match finger.target {
+                    Look => pan += finger.delta(),
+                    Fire => frame.look += finger.delta(),
+                    _ => {}
+                }
             }
         }
         // Pinching only involves fingers on open ground, never the stick or FIRE.
         let fingers = &self.fingers;
         frame.zoom = local.zoom_if(&mut self.gesture, |_, id| {
-            id.and_then(|id| fingers.get(&id))
-                .is_some_and(|f| f.action == Look)
+            id.and_then(|id| fingers.get(id))
+                .is_some_and(|f| f.target == Look)
         });
         if !frame.zoom.blocks_pan {
             frame.look += pan;
