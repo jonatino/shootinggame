@@ -152,15 +152,6 @@ impl Canvas<'_, '_> {
     fn width(&self, text: &str, size: f32) -> f32 {
         self.font.text(text).size(size).measure().width
     }
-    fn hint_size(&self, text: &str, max_width: f32, max_size: f32) -> (f32, f32) {
-        let dims = self
-            .font
-            .text(text)
-            .size(max_size)
-            .fit_width(max_width.max(1.))
-            .measure();
-        (dims.font_size, dims.width)
-    }
     fn box_at(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, alpha: f32) {
         self.rc.rect(rect(x, y, w, h), rgb(c).with_alpha(alpha));
     }
@@ -449,12 +440,20 @@ impl Hud {
             return;
         }
         if !sim.hint.is_empty() && !paused {
-            let (size, text_width) = c.hint_size(&sim.hint, stats_left - 46., 15.);
-            let width = text_width + 30.;
+            let hint = c
+                .font
+                .text(&sim.hint)
+                .size(15.)
+                .bold()
+                .fit_width((stats_left - 46.).max(1.))
+                .anchor(volta::Anchor::Center)
+                .snap()
+                .color(rgb(PALE));
+            let width = hint.measure().width + 30.;
             let cx = cx.min(stats_left - width * 0.5).max(width * 0.5 + 6.);
             let y = h - 46.;
             c.round(cx - width * 0.5, y, width, 32., DARK, 0.88);
-            c.centered(cx, y + (30. - size) * 0.5, &sim.hint, size, PALE)
+            hint.at(vec2(cx, y + 16.)).draw(c.rc)
         }
         if !paused {
             return;

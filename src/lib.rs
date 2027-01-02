@@ -154,14 +154,14 @@ impl ProxyClimb {
             touch: self.hud.touch.is_some(),
             forward: -stick.y,
             side: stick.x,
-            sprint: input.down("sprint"),
-            fire: input.down("fire"),
+            sprint: input.pressed_or_held("sprint"),
+            fire: input.pressed_or_held("fire"),
             jump: input.pressed("jump"),
             interact: input.pressed("interact"),
-            descend: input.down("descend"),
+            descend: input.pressed_or_held("descend"),
             detonate: input.pressed("detonate"),
-            space: input.down("jump"),
-            ctrl: input.down("crouch"),
+            space: input.pressed_or_held("jump"),
+            ctrl: input.pressed_or_held("crouch"),
         };
         true
     }

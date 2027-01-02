@@ -350,10 +350,10 @@ mod tests {
         feed(&mut p, &events, &mut a, Seat::Foot, true);
         assert!(
             a.pressed("jump")
-                && a.down("jump")
+                && a.pressed_or_held("jump")
                 && a.pressed("interact")
                 && a.pressed("detonate")
-                && a.down("descend")
+                && a.pressed_or_held("descend")
         );
         feed(
             &mut p,
@@ -362,7 +362,7 @@ mod tests {
             Seat::Foot,
             true,
         );
-        assert!(!a.down("jump") && !a.pressed("interact") && !a.pressed("detonate"));
+        assert!(!a.pressed_or_held("jump") && !a.pressed("interact") && !a.pressed("detonate"));
         assert!(a.held("descend"));
         let frame = feed(
             &mut p,
@@ -384,7 +384,7 @@ mod tests {
             false,
         );
         a.consume_all();
-        assert!(!a.down("jump") && !a.down("crouch"));
+        assert!(!a.pressed_or_held("jump") && !a.pressed_or_held("crouch"));
     }
 
     #[test]

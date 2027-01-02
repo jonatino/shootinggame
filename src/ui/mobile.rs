@@ -317,8 +317,15 @@ impl Pad {
 
             if !sim.hint.is_empty() {
                 let w = layout.size.x;
-                let (size, text_width) = c.hint_size(&sim.hint, w - 42., 13.);
-                let width = text_width + 22.;
+                let hint = c
+                    .font
+                    .text(&sim.hint)
+                    .size(13.)
+                    .fit_width((w - 42.).max(1.))
+                    .anchor(volta::Anchor::Center)
+                    .snap()
+                    .color(rgb(WHITE));
+                let width = hint.measure().width + 22.;
                 let x = (w - width) * 0.5;
                 let y = if x > 165. {
                     layout.size.y - 48.
@@ -328,7 +335,7 @@ impl Pad {
                     62.
                 };
                 c.round(x, y, width, 30., PANEL, 0.85);
-                c.centered(w * 0.5, y + (28. - size) * 0.5, &sim.hint, size, WHITE);
+                hint.at(vec2(w * 0.5, y + 15.)).draw(c.rc);
             }
         });
     }
