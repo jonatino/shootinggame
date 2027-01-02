@@ -2,8 +2,8 @@
 resolver = "3"
 
 [workspace.dependencies]
-volta = { git = "https://github.com/VoltaSoftware/volta-engine", rev = "e9013479a65c8a7a5c8e4e4ec1be76c441a724d5" }
-volta-sdl = { git = "https://github.com/VoltaSoftware/volta-engine", rev = "e9013479a65c8a7a5c8e4e4ec1be76c441a724d5" }
+volta = { git = "https://github.com/VoltaSoftware/volta-engine", rev = "71cfa306856655f5b3e450d3376a237ee420cada" }
+volta-sdl = { git = "https://github.com/VoltaSoftware/volta-engine", rev = "71cfa306856655f5b3e450d3376a237ee420cada" }
 
 [package]
 name = "proxy-climb"

@@ -652,7 +652,7 @@ impl Renderer {
             gpu.surface.view(),
             depth,
             &frame,
-            draws.iter().copied(),
+            draws,
         );
         gpu.queue.submit([encoder.finish()]);
         draw.with_shader(self.composite, |draw| self.output.present(draw));
