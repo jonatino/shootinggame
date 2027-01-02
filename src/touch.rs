@@ -240,13 +240,7 @@ mod tests {
     }
 
     fn finger(id: u64, phase: TouchPhase, x: f32, y: f32) -> Touch {
-        Touch {
-            id,
-            phase,
-            position: vec2(x, y),
-            source: TouchSource::RealTouch,
-            time_ms: 0,
-        }
+        Touch::new(id, vec2(x, y), phase, TouchSource::RealTouch, 0)
     }
 
     fn actions() -> InputSystem {
