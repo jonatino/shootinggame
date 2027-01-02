@@ -180,10 +180,9 @@ impl Pad {
         let local = input.in_panel(self.layout.transform());
         let mut taps = [false; BUTTONS.len()];
         let mut frame = Frame::default();
-        let mut pan = Vec2::ZERO;
         for t in local.touches().filter(|t| t.is_real_touch()) {
             let p = t.position;
-            if t.phase == TouchPhase::Started {
+            let finger = if t.phase == TouchPhase::Started {
                 let action = self.layout.hit(p, seat, planted);
                 if action != Look && self.held(action) {
                     continue;
@@ -199,20 +198,21 @@ impl Pad {
                         }
                     }
                 }
-                self.fingers.capture(t, action);
+                self.fingers.capture(t, action)
             } else if let Some(finger) = self.fingers.update(t) {
-                match finger.target {
-                    Look => pan += finger.delta(),
-                    Fire => frame.look += finger.delta(),
-                    _ => {}
-                }
+                finger
+            } else {
+                continue;
+            };
+            match finger.target {
+                Look => self.gesture.track(finger),
+                Fire if !finger.cancelled() => frame.look += finger.delta(),
+                _ => {}
             }
         }
         // Pinching only involves fingers on open ground, never the stick or FIRE.
-        frame.zoom = self.fingers.zoom(&mut self.gesture, Look);
-        if !frame.zoom.blocks_pan {
-            frame.look += pan;
-        }
+        frame.zoom = self.gesture.finish();
+        frame.look += frame.zoom.pan;
         let stick = self.stick().1;
         input.set_axis2("move", stick);
         input.set_held("sprint", stick.length() >= SPRINT_THRESHOLD);
